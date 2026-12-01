@@ -109,6 +109,30 @@ def coverage(bundle: dict[str, Any], health: list[dict[str, Any]], activities: l
 DECISION_CRITICAL = ("activities",)
 PASSIVE_METRICS = ("sleep", "sleep_hrv", "resting_hr", "stress", "recovery")
 
+# 恢复度 90-95% 且无其他负面信号时不因这一项降档：脚本本来就不为 [50,90) 打标，
+# 这里锁住「90 以上不打标」，防止将来有人把阈值收紧到 95。
+RECOVERY_FLAG_BELOW = 50
+
+
+def apply_calibration_rules(flags: list[dict[str, str]]) -> list[dict[str, str]]:
+    """metrics.md「门控校准规则」的脚本实现，防门控过于保守（保守会累积成训练不足）。
+
+    - 连锁信号只计一次：短睡同源引起的 HRV/RHR 偏移降为提示。不改变灯色
+      （V2 任一 medium 即 yellow），但模型看到的负面信号从三条变一条，不再堆叠复述。
+    - RHR 噪声去权：静息心率升高单独出现（无 HRV 或短睡佐证）按噪声处理只提示；
+      已知酒精或跨时区当日同理。有 HRV 佐证时保持 medium（两处独立偏移是真信号）。
+    顺序：先连锁去重，再做 RHR 去权（连锁已降为 low 的不再重复处理）。"""
+    codes = {flag["code"] for flag in flags}
+    sleep_short = "sleep_short" in codes
+    for flag in flags:
+        if sleep_short and flag["code"] in {"hrv_below_baseline", "resting_hr_elevated"}:
+            flag["severity"] = "low"
+            flag["detail"] += "（与短睡同源，按一条信号计）"
+        elif flag["code"] == "resting_hr_elevated" and "hrv_below_baseline" not in codes and not sleep_short:
+            flag["severity"] = "low"
+            flag["detail"] += "（无 HRV/睡眠佐证，按噪声处理；昨日有酒精或跨时区飞行时可直接去权）"
+    return flags
+
 
 def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
     profile = profile or {}
@@ -130,7 +154,7 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     elif load_ratio is not None and load_ratio > 1.3:
         risk_flags.append({"code": "load_ratio_caution", "severity": "medium", "detail": "短期/长期负荷比高于 1.3。"})
     recovery_percent = as_float(latest_recovery.get("recovery_percent") or latest_recovery.get("recoveryPercentage"))
-    if recovery_percent is not None and recovery_percent < 50:
+    if recovery_percent is not None and recovery_percent < RECOVERY_FLAG_BELOW:
         risk_flags.append({"code": "recovery_low", "severity": "medium", "detail": "恢复百分比偏低。"})
     decision_missing = [key for key in DECISION_CRITICAL if key in coverage_data["missing"]]
     if decision_missing:
@@ -146,11 +170,16 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     if sleep_values and sleep_values[-1] < 6:
         risk_flags.append({"code": "sleep_short", "severity": "medium", "detail": "最近一次主睡眠少于 6 小时。"})
     hrv_values = values(hrv, "average_hrv", "avgHrv", "hrv")
-    if len(hrv_values) >= 3 and hrv_values[-1] < median(hrv_values[:-1]) * 0.9:
-        risk_flags.append({"code": "hrv_below_baseline", "severity": "medium", "detail": "最新睡眠 HRV 明显低于近期基线。"})
+    # HRV 看 24 小时回弹斜率（metrics.md 门控校准规则）：单点低于基线但次日回弹的不计，
+    # 连续两天走低或回弹失败才计。看昨今两点是否都低于基线，而不是只看最新一点。
+    if len(hrv_values) >= 3:
+        hrv_baseline = median(hrv_values[:-2])
+        if hrv_values[-1] < hrv_baseline * 0.9 and hrv_values[-2] < hrv_baseline * 0.9:
+            risk_flags.append({"code": "hrv_below_baseline", "severity": "medium", "detail": "HRV 连续两天低于基线 90%，未见回弹。"})
     rhr_values = values(rhr, "resting_hr", "restingHeartRate", "rhr")
     if len(rhr_values) >= 3 and rhr_values[-1] >= median(rhr_values[:-1]) + 5:
         risk_flags.append({"code": "resting_hr_elevated", "severity": "medium", "detail": "最新静息心率比近期基线高至少 5 bpm。"})
+    risk_flags = apply_calibration_rules(risk_flags)
     subjective = bundle.get("subjective") if isinstance(bundle.get("subjective"), dict) else {}
     if any(subjective.get(key) for key in ("chest_pain", "fainting", "abnormal_breathing", "abnormal_heart_rhythm")):
         risk_flags.append({"code": "medical_red_flag", "severity": "high", "detail": "存在需要停止训练并寻求专业评估的警讯。"})

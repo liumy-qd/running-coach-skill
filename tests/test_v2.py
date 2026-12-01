@@ -91,9 +91,16 @@ class V2SkillTests(unittest.TestCase):
                 if key == "sleep_short":
                     bundle["sleep"][0]["sleep_hours"] = 5.5
                 elif key == "hrv_low":
+                    # HRV 看回弹：连续两天低于基线 90% 才计（校准规则，见 metrics.md）
                     bundle["sleep_hrv"][0]["average_hrv"] = 30
+                    if len(bundle["sleep_hrv"]) > 1:
+                        bundle["sleep_hrv"][1]["average_hrv"] = 31
                 elif key == "rhr_high":
+                    # RHR 单独升高按噪声去权；这里给 HRV 佐证让信号成立
                     bundle["resting_hr"][0]["resting_hr"] = 62
+                    bundle["sleep_hrv"][0]["average_hrv"] = 30
+                    if len(bundle["sleep_hrv"]) > 1:
+                        bundle["sleep_hrv"][1]["average_hrv"] = 31
                 elif key == "load_caution":
                     bundle["training_load"][0]["load_ratio"] = 1.35
                 elif key == "load_high":
@@ -148,13 +155,55 @@ class V2SkillTests(unittest.TestCase):
         self.assertTrue(result["valid"])
 
     def test_passive_missing_with_bad_signal_downgrades(self) -> None:
-        # 缺失指标一旦出现数据即按正常信号评估，不因平时没数据而豁免
+        # 缺失指标一旦出现数据即按正常信号评估，不因平时没数据而豁免。
+        # 坏信号用会真降档的负荷急升（HRV/RHR 单点偏移按校准规则不再降档）。
         bundle = json.loads(json.dumps(self.bundle))
         for field in ("sleep", "sleep_hrv"):
             bundle.pop(field, None)
+        bundle["training_load"][0]["load_ratio"] = 1.35
+        context = build_context(bundle)
+        self.assertEqual(context["readiness"]["level"], "yellow")
+
+    def test_hrv_rebound_single_day_dip_is_not_a_signal(self) -> None:
+        # 单点下探、次日回弹 → 不计；连续两天走低 → 计
+        bundle = json.loads(json.dumps(self.bundle))
+        bundle["sleep_hrv"][0]["average_hrv"] = 30
+        self.assertEqual(build_context(bundle)["readiness"]["level"], "green")
+
+    def test_rhr_elevated_alone_is_noise(self) -> None:
+        # RHR 升高单独出现 → 噪声提示（low），不降档
+        bundle = json.loads(json.dumps(self.bundle))
+        bundle["resting_hr"][0]["resting_hr"] = 62
+        context = build_context(bundle)
+        self.assertEqual(context["readiness"]["level"], "green")
+        flags = {flag["code"]: flag["severity"] for flag in context["risk_flags"]}
+        self.assertEqual(flags.get("resting_hr_elevated"), "low")
+
+    def test_chain_signals_from_short_sleep_count_once(self) -> None:
+        # 短睡 + HRV 低 + RHR 高：同源连锁只计一条 medium，不再堆叠三条
+        bundle = json.loads(json.dumps(self.bundle))
+        bundle["sleep"][0]["sleep_hours"] = 5.0
+        bundle["sleep_hrv"][0]["average_hrv"] = 30
+        if len(bundle["sleep_hrv"]) > 1:
+            bundle["sleep_hrv"][1]["average_hrv"] = 31
         bundle["resting_hr"][0]["resting_hr"] = 62
         context = build_context(bundle)
         self.assertEqual(context["readiness"]["level"], "yellow")
+        mediums = [flag for flag in context["risk_flags"] if flag["severity"] == "medium"]
+        self.assertEqual([flag["code"] for flag in mediums], ["sleep_short"])
+        lows = {flag["code"] for flag in context["risk_flags"] if flag["severity"] == "low"}
+        self.assertIn("hrv_below_baseline", lows)
+        self.assertIn("resting_hr_elevated", lows)
+
+    def test_recovery_above_ninety_never_flags_alone(self) -> None:
+        # 恢复度 90-95% 且无其他负面信号：不因这一项降档（质量课门槛 90 不是 95）
+        for percent in (90, 92, 95):
+            bundle = json.loads(json.dumps(self.bundle))
+            bundle["recovery"] = {"recovery_percent": percent}
+            context = build_context(bundle)
+            codes = {flag["code"] for flag in context["risk_flags"]}
+            self.assertNotIn("recovery_low", codes, percent)
+            self.assertEqual(context["readiness"]["level"], "green", percent)
 
     def test_load_ratio_missing_with_activities_stays_green(self) -> None:
         # 负荷比缺失但活动记录完整：走替代评估路径，不单独压档
