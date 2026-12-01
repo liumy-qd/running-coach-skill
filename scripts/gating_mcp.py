@@ -90,9 +90,9 @@ def tool_archive_snapshot(args: dict[str, Any]) -> dict[str, Any]:
                 "date": record["date"], "record_type": record["record_type"]}
     if action == "show":
         return {"records": module.read_archive(archive_dir, max(int(args.get("days") or 28), 1),
-                                               args.get("record_type"))}
+                                               args.get("record_type"), args.get("today"))}
     if action == "stats":
-        records = module.read_archive(archive_dir, max(int(args.get("days") or 28), 1))
+        records = module.read_archive(archive_dir, max(int(args.get("days") or 28), 1), today=args.get("today"))
         return module.archive_stats(records)
     raise ValueError(f"未知 archive action：{action}（支持 write/show/stats）")
 
@@ -152,7 +152,8 @@ def selfcheck() -> int:
             "action": "write", "bundle": bundle, "context": context,
             "prescription": prescription, "archive_dir": tmp,
         })
-        stats = dispatch("archive_snapshot", {"action": "stats", "days": 30, "archive_dir": tmp})
+        # 样例日期写死在 10-13，统计要显式传 today，否则真实日期过了 30 天自检就会失效
+        stats = dispatch("archive_snapshot", {"action": "stats", "days": 30, "today": "2026-10-13", "archive_dir": tmp})
         refused = dispatch("archive_snapshot", {
             "action": "write", "bundle": {"as_of": "2026-10-13T08:00:00+08:00"},
             "context": context, "archive_dir": tmp, "notes": None, "date": "2026-10-13",

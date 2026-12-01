@@ -105,12 +105,23 @@ class TestArchiveTool(unittest.TestCase):
             "prescription": safe_prescription(), "archive_dir": self.dir,
         })
         self.assertTrue(written["archived"])
+        # 样例数据的日期写死在 10-13；显式传 today，否则真实日期过了 30 天这条用例就会失效
         stats = gating.dispatch("archive_snapshot",
-                                {"action": "stats", "days": 30, "archive_dir": self.dir})
+                                {"action": "stats", "days": 30, "today": "2026-10-13", "archive_dir": self.dir})
         self.assertEqual(stats["records"], 1)
         shown = gating.dispatch("archive_snapshot",
-                                {"action": "show", "days": 30, "archive_dir": self.dir})
+                                {"action": "show", "days": 30, "today": "2026-10-13", "archive_dir": self.dir})
         self.assertEqual(len(shown["records"]), 1)
+
+    def test_stats_window_excludes_older_records(self):
+        context = gating.dispatch("build_athlete_context", {"bundle": sample_bundle()})
+        gating.dispatch("archive_snapshot", {
+            "action": "write", "bundle": sample_bundle(), "context": context,
+            "prescription": safe_prescription(), "archive_dir": self.dir,
+        })
+        stats = gating.dispatch("archive_snapshot",
+                                {"action": "stats", "days": 7, "today": "2026-11-30", "archive_dir": self.dir})
+        self.assertEqual(stats["records"], 0)
 
     def test_redaction_refusal_is_structured(self):
         context = gating.dispatch("build_athlete_context", {"bundle": sample_bundle()})

@@ -25,7 +25,7 @@ python3 scripts/gating_mcp.py --selfcheck
 | `build_athlete_context` | `bundle`（手表数据归一后的 JSON）、可选 `profile`（运动员档案对象） | AthleteContext V2（覆盖度、基线、readiness、风险标记） |
 | `evaluate_context` | `summary`（AthleteContext）、可选 `markdown` | readiness 评估、下一步行动、停止规则、降级选项 |
 | `validate_prescription` | `prescription`（TrainingPrescription）、可选 `context` | 校验结果；违反安全上限时带保守 `safe_fallback` |
-| `archive_snapshot` | `action: write/show/stats` + 对应字段（同 `archive_snapshot.py` CLI） | 档案写入（写入前脱敏扫描，命中即 `archived: false` + 原因）、查询或基线统计 |
+| `archive_snapshot` | `action: write/show/stats` + 对应字段（同 `archive_snapshot.py` CLI）；show/stats 可传 `today`（YYYY-MM-DD，默认当天），用于回放历史窗口 | 档案写入（写入前脱敏扫描，命中即 `archived: false` + 原因）、查询或基线统计 |
 
 错误处理：所有工具异常都转为结构化 `{"error": ...}` 返回给客户端，server 不中断。
 
