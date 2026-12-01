@@ -61,7 +61,27 @@ class TestNormalize(unittest.TestCase):
         self.assertNotIn("derived", self.bundle["training_load"][0])  # 手表真实值，无推导标记
 
     def test_load_ratio_derived_from_activities(self):
-        # 佳明国内形态：training-status 无 acuteLoad → 活动级负荷推导（≥3 天负荷才可信）
+        # 佳明国内形态：training-status 无 acuteLoad → 活动级负荷推导。
+        # 观察满 28 天才算：acute=近 7 天日均 / chronic=近 28 天日均（休息日计 0）。
+        raw = json.loads(json.dumps(self.raw))
+        raw["training_status"].pop("currentTrainingLoad")
+        end = date(2026, 10, 13)
+        raw["activities"] = [
+            {"activityId": 2000 + back, "startTimeLocal": (end - timedelta(days=back)).isoformat() + "T18:00:00.0",
+             "distance": 10000, "duration": 3000, "activityTrainingLoad": 200 if back < 7 else 100}
+            for back in range(35)  # 09-09 到 10-13：前 28 天负荷 100，最后 7 天升到 200
+        ]
+        rows = garmin.build_bundle(raw)["training_load"]
+        self.assertTrue(rows)
+        self.assertTrue(all(row.get("derived") for row in rows))
+        self.assertEqual(rows[-1]["date"], "2026-10-13")
+        self.assertAlmostEqual(rows[-1]["load_ratio"], 200 / 125, places=2)  # 真实的急升，不是窗口截断造成的
+        # 只有慢性窗口被完整观察到的天才有推导行：首次负荷日 09-09，第一天是它之后第 27 天
+        self.assertEqual(rows[0]["date"], "2026-10-06")
+
+    def test_load_ratio_not_derived_from_short_history(self):
+        # 只抓到 5 天历史时，28 天慢性窗口没被完整观察到：不算，走负荷缺失的替代评估。
+        # （旧行为把没观察到的 23 天填 0，算出 4.0 的假急升，把新用户永久压成红灯）
         raw = json.loads(json.dumps(self.raw))
         raw["training_status"].pop("currentTrainingLoad")
         raw["activities"] = [
@@ -69,12 +89,7 @@ class TestNormalize(unittest.TestCase):
              "distance": 10000, "duration": 3000, "activityTrainingLoad": 150 + i * 5}
             for i in range(5)
         ]
-        rows = garmin.build_bundle(raw)["training_load"]
-        self.assertTrue(rows)
-        self.assertTrue(all(row.get("derived") for row in rows))
-        self.assertEqual(rows[-1]["date"], "2026-10-13")
-        # 近 7 天日均 800/7 vs 近 28 天日均 800/28 → ratio 4.0（急升场景仅验证口径）
-        self.assertAlmostEqual(rows[-1]["load_ratio"], 4.0, places=2)
+        self.assertNotIn("training_load", garmin.build_bundle(raw))
 
     def test_load_ratio_not_derived_from_sparse_activities(self):
         # fixture 只有 1 次带负荷的活动，不足 3 天 → 宁缺勿错，不产出推导行

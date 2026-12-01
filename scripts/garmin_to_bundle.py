@@ -178,7 +178,7 @@ def derive_load_rows(activities: list[dict[str, Any]], as_of: str) -> list[dict[
         end = date.fromisoformat(as_of)
     except ValueError:
         end = date.today()
-    first = min(daily)
+    first = date.fromisoformat(min(daily)[:10])
     out: list[dict[str, Any]] = []
 
     def window_mean(center: date, days: int) -> float:
@@ -186,7 +186,10 @@ def derive_load_rows(activities: list[dict[str, Any]], as_of: str) -> list[dict[
 
     for offset in range(27, -1, -1):
         day = end - timedelta(days=offset)
-        if first > day.isoformat():
+        # 窗口覆盖门：这一天的 28 天慢性窗口必须被完整观察到才算。观察不足时，没观察到的天
+        # 被当成 0 计入分母，稳态跑者的负荷比会被放大（只抓 7 天 → 4 倍 → 永久红灯），
+        # 宁缺勿错：不算，交给 build_athlete_context 走负荷缺失的替代评估。
+        if first > day - timedelta(days=27):
             continue
         chronic = window_mean(day, 28)
         if chronic <= 0:
