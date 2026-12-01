@@ -1,0 +1,11 @@
+{
+  "race_date": "2027-03-21",
+  "race_name": "春季全马（合成示例）",
+  "race_type": "full",
+  "target_time_sec": 10800,
+  "weeks": 12,
+  "start_week_km": 50,
+  "peak_week_km": 70,
+  "fixed_slots": [{"weekday": "周二", "type": "间歇", "venue": "训练营"}],
+  "quality_days": 2
+}

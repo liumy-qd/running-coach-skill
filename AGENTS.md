@@ -27,10 +27,10 @@
 | --- | --- |
 | `SKILL.md` | 技能入口：核心流程、最小取数、安全边界、输出契约。只写核心工作流 |
 | `references/` | 20 篇按需加载文档：阈值（`metrics.md`）、数据接入（`coros-tools.md`/`garmin-tools.md`/`coros-auth.md`）、分析规则（`coros-analytics.md`/`fit-deep-review.md`）、Schema（`v2-schemas.md`）、输出模板、教练性格（`coach-personas.md`）、本地档案、门控 MCP 等 |
-| `scripts/` | 11 个 Python 脚本：管线工具 + `gating_mcp.py`（本地 stdio MCP server） |
+| `scripts/` | 13 个 Python 脚本：管线工具 + `gating_mcp.py`（本地 stdio MCP server） |
 | `agents/openai.yaml` | harness 依赖清单：声明远程 COROS MCP（streamable_http） |
 | `examples/` | 合成数据 + 示例 prompts/outputs，用于端到端回放 |
-| `tests/` | 7 个测试文件、130 个用例（含扩充用户画像回归）；fixture 由 `make_fixtures.py` 生成 |
+| `tests/` | 8 个测试文件、158 个用例（含扩充用户画像回归）；fixture 由 `make_fixtures.py` 生成 |
 | `.github/workflows/ci.yml` | CI：编译 + 单测 + 合成示例回放 + SKILL.md 元数据校验 + 垃圾/敏感文件扫描 |
 
 ## 脚本速查

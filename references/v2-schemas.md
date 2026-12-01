@@ -55,3 +55,42 @@
 ```
 
 安全不变量：`red` 不得为质量课；`yellow` 不得为间歇、阈值或长距离；医疗警讯必须包含停止和专业评估提示；任何处方都必须有停止规则和降级选项。
+
+## TrainingPlan
+
+多周训练计划（`build_training_plan.py` 产出，`validate_plan.py` 校验）。滚动地平线：远期给周轮廓，近两周给逐日课。
+
+```json
+{
+  "schema_version": "2.0",
+  "race_date": "yyyy-MM-dd",
+  "race_name": "...",
+  "race_type": "full|half",
+  "target": {"time_sec": null, "note": "..."},
+  "weeks": [
+    {
+      "week_start": "yyyy-MM-dd",
+      "phase": "base|build|peak|taper|race_week|recovery",
+      "target_km": 55.0,
+      "quality_count": 2,
+      "days": [
+        {
+          "date": "yyyy-MM-dd",
+          "weekday": "周二",
+          "session_type": "easy_run|interval|threshold|tempo|long_run|rest|race|strides",
+          "is_quality": false,
+          "is_fixed_slot": false,
+          "duration_min": 40,
+          "distance_km": 7.0,
+          "intensity": "easy",
+          "description": "轻松跑，可对话"
+        }
+      ]
+    }
+  ],
+  "assumptions": ["起点周量 50km", "固定课：周二间歇"],
+  "notes": []
+}
+```
+
+字段约定：`phase` 由距比赛周数决定；`is_fixed_slot` 标记运动员自报的固定课（计划围绕它排，不取消）；`days` 近两周必须逐日给出，远期周可只给 `target_km` + `quality_count` 轮廓（`days` 为空数组）。计划级安全阈值见 `metrics.md`「计划级阈值」。
