@@ -285,3 +285,33 @@ class TestSaveReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFitRaceReadouts(unittest.TestCase):
+    """认证距离用时与末段异常：性能读数和「终点后发生了什么」必须分开算。"""
+
+    def test_certified_split_on_fixture(self):
+        result = analyze_fit.analyze(fixture("fit_records.json"), threshold_hr=None)
+        self.assertIn("5km", result["certified_splits"])
+        split = result["certified_splits"]["5km"]
+        self.assertAlmostEqual(split["distance_km"], 5.0)
+        self.assertGreater(split["elapsed_seconds"], 0)
+        self.assertNotIn("half_marathon", result["certified_splits"])  # 10km 的 fixture
+
+    def test_finish_anomaly_levels(self):
+        def make(paces):
+            splits = [{"km": k, "pace": p} for k, p in enumerate(paces, start=1)]
+            return analyze_fit.finish_anomaly_from_splits(splits)
+
+        steady = [250] * 10
+        self.assertEqual(make(steady)["level"], "none")
+        self.assertEqual(make(steady[:-1] + [300])["level"], "mild_slowdown")
+        self.assertEqual(make(steady[:-1] + [380])["level"], "slow_finish")
+        self.assertEqual(make(steady[:-1] + [520])["level"], "stopped")
+
+        self.assertEqual(analyze_fit.finish_anomaly_from_splits([{"km": 1, "pace": 250}])["available"], False)
+
+    def test_certified_split_exact_integer_distance(self):
+        splits = [{"km": k, "pace": 250} for k in range(1, 6)]
+        split = analyze_fit.certified_split_from_splits(splits, certified_km=5.0)
+        self.assertEqual(split["elapsed_seconds"], 1250.0)

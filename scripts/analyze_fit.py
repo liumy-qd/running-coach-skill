@@ -539,6 +539,55 @@ def analyze_zones(rows: List[Dict[str, Any]], threshold_hr: Optional[int]) -> Op
 # 汇总与输出
 # ---------------------------------------------------------------------------
 
+def certified_split_from_splits(splits: List[Dict[str, Any]], certified_km: float = 21.0975) -> Optional[Dict[str, Any]]:
+    """认证距离处的用时（比赛性能读数），逐公里 splits 上内插。
+
+    手表总表显含终点后的意外；工学院那次，总表 1:30:01 与过线点的差有近一分钟。
+    splits 的 pace 是秒/km，km 从 1 开始连续编号。"""
+    if not splits or splits[0]["km"] != 1:
+        return None
+    elapsed = 0.0
+    for s in splits:
+        if s["km"] <= certified_km:
+            elapsed += s["pace"]
+            if s["km"] == certified_km:  # 恰好整数距离（如 10km）也在循环内返回
+                return {"distance_km": certified_km, "elapsed_seconds": round(elapsed, 1),
+                        "elapsed": fmt_pace(elapsed / certified_km) + "/km"}
+        else:
+            elapsed += s["pace"] * (certified_km - (s["km"] - 1))
+            return {"distance_km": certified_km, "elapsed_seconds": round(elapsed, 1),
+                    "elapsed": fmt_pace(elapsed / certified_km) + "/km"}
+    return None
+
+
+def finish_anomaly_from_splits(splits: List[Dict[str, Any]], tail_km: float = 1.0) -> Dict[str, Any]:
+    """末段异常（FIT 版）：末公里配速对比之前 3 公里。只检慢不检快。
+
+    摔倒、走停、走错路的签名是末段骤降；2026-11 的真实复盘里这类异常被整场
+    均值掩盖了。不足 4km 不判断。"""
+    if len(splits) < 4:
+        return {"available": False, "reason": "distance_insufficient"}
+    tail = splits[-1]
+    tail_pace = tail["pace"]
+    reference = statistics.fmean(s["pace"] for s in splits[-4:-1])
+    slowdown_pct = round((tail_pace - reference) / reference * 100, 1)
+    stopped = tail_pace > 480
+    if stopped or slowdown_pct >= 25:
+        level = "stopped" if stopped else "slow_finish"
+    elif slowdown_pct >= 12:
+        level = "mild_slowdown"
+    else:
+        level = "none"
+    return {
+        "available": True,
+        "tail_km": tail["km"],
+        "tail_pace_seconds_per_km": round(tail_pace, 1),
+        "reference_pace_seconds_per_km": round(reference, 1),
+        "slowdown_pct": slowdown_pct,
+        "level": level,
+    }
+
+
 def analyze(payload: Dict[str, Any], threshold_hr: Optional[int]) -> Dict[str, Any]:
     norm = normalize(payload["records"])
     rows = norm["rows"]
@@ -565,6 +614,14 @@ def analyze(payload: Dict[str, Any], threshold_hr: Optional[int]) -> Dict[str, A
     result["hrr"] = analyze_hrr(rows)
     result["cadence"] = analyze_cadence(rows)
     result["hr_zones"] = analyze_zones(rows, threshold_hr)
+    # 认证距离处用时与末段异常：比赛复盘必看（性能读数与「终点后发生了什么」分开）
+    result["certified_splits"] = {}
+    for key, mark in (("5km", 5.0), ("10km", 10.0), ("half_marathon", 21.0975)):
+        if splits and splits[-1]["km"] >= mark:
+            split = certified_split_from_splits(splits, mark)
+            if split:
+                result["certified_splits"][key] = split
+    result["finish_anomaly"] = finish_anomaly_from_splits(splits)
 
     flags: List[Dict[str, Any]] = []
     balance = result.get("balance")

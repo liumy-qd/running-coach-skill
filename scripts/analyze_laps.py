@@ -240,6 +240,191 @@ def detect_interval_candidates(laps: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def hms_text(seconds: float | None) -> str:
+    if seconds is None or not math.isfinite(seconds):
+        return "-"
+    seconds = int(round(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def certified_split(laps: list[dict[str, Any]], certified_km: float = 21.0975) -> dict[str, Any] | None:
+    """累计距离到达 certified_km 处经过的时间（比赛性能读数）。
+
+    手表总表显含终点后的意外（摔倒、走错），认证距离处的用时才是成绩折算的依据；
+    圈内不足的部分按该圈配速线性内插。距离不足返回 None。"""
+    cumulative = 0.0
+    elapsed = 0.0
+    for lap in laps:
+        distance = km(lap.get("distance"))
+        duration = float(lap.get("time") or 0)
+        if distance <= 0:
+            continue
+        if cumulative + distance >= certified_km:
+            fraction = (certified_km - cumulative) / distance
+            total = elapsed + duration * fraction
+            return {
+                "distance_km": certified_km,
+                "elapsed_seconds": round(total, 1),
+                "elapsed": hms_text(total),
+                "interpolated_within_lap": lap.get("lapIndex"),
+                "pace": pace_text(total / certified_km),
+            }
+        cumulative += distance
+        elapsed += duration
+    return None
+
+
+def finish_anomaly(
+    laps: list[dict[str, Any]], lookback_km: float = 1.0, reference_km: float = 3.0
+) -> dict[str, Any]:
+    """末段异常检测：最后约 1km 相比之前约 3km 显著变慢。
+
+    摔倒、走停、走错路的签名是「末段配速骤降」或末圈时长离谱；正常的收尾加速
+    不会触发（只检慢，不检快）。总距离不足 4km 时不做判断。"""
+    distances = [(km(lap.get("distance")), float(lap.get("time") or 0)) for lap in laps]
+    distances = [(d, t) for d, t in distances if d > 0]
+    total = sum(d for d, _ in distances)
+    if total < lookback_km + reference_km:
+        return {"available": False, "reason": "distance_insufficient"}
+    tail_d, tail_t = 0.0, 0.0
+    i = len(distances) - 1
+    while i >= 0 and tail_d < lookback_km:
+        tail_d += distances[i][0]
+        tail_t += distances[i][1]
+        i -= 1
+    tail_laps = laps[i + 1:]
+    ref_d, ref_t = 0.0, 0.0
+    while i >= 0 and ref_d < reference_km:
+        ref_d += distances[i][0]
+        ref_t += distances[i][1]
+        i -= 1
+    tail_pace = tail_t / tail_d if tail_d else None
+    ref_pace = ref_t / ref_d if ref_d else None
+    if not tail_pace or not ref_pace:
+        return {"available": False, "reason": "pace_unavailable"}
+    slowdown_pct = round((tail_pace - ref_pace) / ref_pace * 100, 1)
+    # 末圈单公里时长超过 8 分/km = 走停/摔倒级别的中断（对马拉松跑者，8 分外跑不动了）
+    last_lap_seconds_per_km = max(
+        (lap_pace(lap) for lap in tail_laps), default=None
+    )
+    stopped = last_lap_seconds_per_km is not None and last_lap_seconds_per_km > 480
+    if stopped or slowdown_pct >= 25:
+        level = "stopped" if stopped else "slow_finish"
+    elif slowdown_pct >= 12:
+        level = "mild_slowdown"
+    else:
+        level = "none"
+    return {
+        "available": True,
+        "tail_pace": pace_text(tail_pace),
+        "reference_pace": pace_text(ref_pace),
+        "slowdown_pct": slowdown_pct,
+        "level": level,
+        "note": {
+            "stopped": "末段出现疑似停表/摔倒/走停级别的中断，先向用户确认发生了什么",
+            "slow_finish": "末段明显变慢：区分主动放松、地形和意外，别当成能力掉速",
+            "mild_slowdown": "末段略有变慢，多数是正常疲劳",
+            "none": "末段配速平稳或加快",
+        }[level],
+    }
+
+
+def _fast_cutoff(paces: list[float]) -> float | None:
+    """按排序后的最大相对间隙把配速分成快/慢两簇，返回分界值。
+
+    中位数 ×0.9 的老办法在 float 课（快慢圈数量不均衡）上会把所有圈都排除——
+    中位数落在快簇里，乘 0.9 后比最快的圈还快。最大间隙法在两簇之间的空档切开；
+    匀速跑没有足够大的空档（<8%），返回 None 表示分不出快慢。"""
+    ordered = sorted(paces)
+    if len(ordered) < 4:
+        return None
+    best_gap, cutoff = 0.0, None
+    for lower, upper in zip(ordered, ordered[1:]):
+        gap = (upper - lower) / lower if lower else 0.0
+        if gap > best_gap:
+            best_gap, cutoff = gap, (lower + upper) / 2
+    return cutoff if best_gap >= 0.08 else None
+
+
+def interval_structure(laps: list[dict[str, Any]]) -> dict[str, Any]:
+    """把圈按配速分成快段与恢复段，归组为「组 + 组间恢复」的结构。
+
+    分类用 _fast_cutoff 的两簇分界；连续的快圈并为一个组（800m+400m 连打、
+    或一组多圈都算一组）。每组输出距离/用时/配速/均心率；紧跟在快组后面的
+    慢段算它的「组间恢复」——「组间恢复是不是真的在恢复」是间歇课质量的核心判据。
+    开头和结尾的慢段是热身与冷身，不算组间恢复。"""
+    pace_values = [pace for pace in (lap_pace(lap) for lap in laps) if pace is not None]
+    cutoff = _fast_cutoff(pace_values)
+    if cutoff is None:
+        return {"available": False, "reason": "no_pace_modes", "reps": []}
+
+    def is_fast(lap: dict[str, Any]) -> bool | None:
+        pace = lap_pace(lap)
+        distance = km(lap.get("distance"))
+        if pace is None or distance < 0.15:
+            return None  # 太短或没配速的圈（如手动按压的过渡圈）不参与分类
+        return pace <= cutoff
+
+    groups: list[list[Any]] = []  # [kind, laps]
+    for lap in laps:
+        kind = is_fast(lap)
+        if kind is None:
+            continue
+        if groups and groups[-1][0] == kind:
+            groups[-1][1].append(lap)
+        else:
+            groups.append([kind, [lap]])
+
+    def lap_stats(group: list[dict[str, Any]]) -> dict[str, Any]:
+        distance = sum(km(lap.get("distance")) for lap in group)
+        seconds = sum(float(lap.get("time") or 0) for lap in group)
+        hrs = [float(lap.get("avgHr")) for lap in group if isinstance(lap.get("avgHr"), (int, float))]
+        pace = seconds / distance if distance else None
+        return {
+            "laps": [lap.get("lapIndex") for lap in group],
+            "distance_km": round(distance, 2),
+            "seconds": round(seconds, 1),
+            "pace": pace_text(pace),
+            "avg_hr": round(mean(hrs), 1) if hrs else None,
+        }
+
+    out: list[dict[str, Any]] = []
+    rep_number = 0
+    for i, (kind, group) in enumerate(groups):
+        stats = lap_stats(group)
+        if kind:
+            rep_number += 1
+            out.append({"rep": rep_number, "kind": "fast", **stats})
+        elif out and out[-1].get("kind") == "fast" and i + 1 < len(groups):
+            # 只把「快组之后、且后面还有下一组」的慢段当组间恢复
+            out[-1]["recovery_after"] = stats
+    fast_reps = [item for item in out if item["kind"] == "fast"]
+    if len(fast_reps) < 2:
+        return {"available": False, "reason": "no_repeated_fast_segments", "reps": out}
+    return {
+        "available": True,
+        "cutoff_pace": pace_text(cutoff),
+        "rep_count": len(fast_reps),
+        "reps": out,
+    }
+
+
+def certified_splits(laps: list[dict[str, Any]]) -> dict[str, Any]:
+    """标准距离处的用时：5km / 10km / 半马，总距离覆盖到哪算到哪。
+
+    比赛的「性能读数」要看认证距离处的用时，不是手表总表显（含终点后的意外）。"""
+    total = sum(km(lap.get("distance")) for lap in laps)
+    out: dict[str, Any] = {}
+    for key, mark in (("5km", 5.0), ("10km", 10.0), ("half_marathon", 21.0975)):
+        if total >= mark:
+            split = certified_split(laps, mark)
+            if split:
+                out[key] = split
+    return out
+
+
 def risk_flags(
     lap_summary: dict[str, Any],
     drift: dict[str, Any],
@@ -277,6 +462,7 @@ def build_analysis(data: dict[str, Any]) -> dict[str, Any]:
     intervals = detect_interval_candidates(laps)
     one_km_stability = segment_stability(one_km_group)
     five_km_stability = segment_stability(five_km_group)
+    structure = interval_structure(laps)
     return {
         "schema_version": "2.0",
         "activity": {"labelId": data.get("labelId"), "sportType": data.get("sportType")},
@@ -287,6 +473,11 @@ def build_analysis(data: dict[str, Any]) -> dict[str, Any]:
         "drift": drift,
         "fast_laps": fast_laps,
         "interval_candidates": intervals,
+        # 逐组结构：组与组间恢复的对照，间歇课复盘的主依据
+        "interval_structure": structure,
+        # 认证距离处用时与末段异常：比赛复盘必看（手表总表显含终点后的意外）
+        "certified_splits": certified_splits(laps),
+        "finish_anomaly": finish_anomaly(laps),
         "segment_stability": {"one_km": one_km_stability, "five_km": five_km_stability},
         "risk_flags": risk_flags(lap_summary, drift, intervals, five_km_stability),
     }
