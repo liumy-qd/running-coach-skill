@@ -30,7 +30,7 @@
 | `scripts/` | 11 个 Python 脚本：管线工具 + `gating_mcp.py`（本地 stdio MCP server） |
 | `agents/openai.yaml` | harness 依赖清单：声明远程 COROS MCP（streamable_http） |
 | `examples/` | 合成数据 + 示例 prompts/outputs，用于端到端回放 |
-| `tests/` | 6 个测试文件、95 个用例；fixture 由 `make_fixtures.py` 生成 |
+| `tests/` | 7 个测试文件、130 个用例（含扩充用户画像回归）；fixture 由 `make_fixtures.py` 生成 |
 | `.github/workflows/ci.yml` | CI：编译 + 单测 + 合成示例回放 + SKILL.md 元数据校验 + 垃圾/敏感文件扫描 |
 
 ## 脚本速查

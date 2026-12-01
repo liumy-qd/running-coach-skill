@@ -83,7 +83,7 @@ description: 个人跑步教练 skill，支持高驰 COROS 与佳明 Garmin 手�
 
 ## 测试
 
-`tests/test_scripts.py`、`tests/test_v2.py`、`tests/test_archive.py`、`tests/test_garmin.py`、`tests/test_coros_auth.py`、`tests/test_gating_mcp.py` 覆盖全部脚本（含 36 个处方安全场景、FIT/圈速/佳明 fixture 回归、认证脱敏与档案脱敏/upsert）。修改脚本或阈值后运行：
+`tests/test_scripts.py`、`tests/test_v2.py`、`tests/test_archive.py`、`tests/test_garmin.py`、`tests/test_coros_auth.py`、`tests/test_gating_mcp.py`、`tests/test_personas.py` 覆盖全部脚本（含 36 个处方安全场景、FIT/圈速/佳明 fixture 回归、认证脱敏与档案脱敏/upsert、扩充用户画像与处方 readiness 一致性回归）。修改脚本或阈值后运行：
 
 ```bash
 python3 -m unittest discover -s tests

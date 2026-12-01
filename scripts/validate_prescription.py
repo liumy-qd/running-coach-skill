@@ -14,6 +14,7 @@ LONG_TYPES = {"long_run", "long"}
 HARD_INTENSITIES = {"threshold", "interval", "hard", "tempo", "race", "race_pace", "high"}
 DECISIONS = {"as_planned", "downshift", "rest_or_recovery", "ask"}
 RECOVERY_SESSIONS = {"rest", "rest_or_recovery", "walk", "recovery"}
+READINESS_RANK = {"green": 1, "yellow": 2, "red": 3}
 
 
 def conservative(reason: str, readiness: str = "red") -> dict[str, Any]:
@@ -49,6 +50,12 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         errors.append("confidence must be between 0 and 1")
     if readiness not in {"green", "yellow", "red"}:
         errors.append("readiness must be green, yellow, or red")
+    # 处方 readiness 只允许比上下文更保守（如用户口头反馈疼痛时主动降档），
+    # 不得更乐观：防止模型谎报/漏写 readiness 绕过 yellow/red 强度上限。
+    context_level = str((context.get("readiness") or {}).get("level") or "").lower()
+    if (context_level in READINESS_RANK and readiness in READINESS_RANK
+            and READINESS_RANK[readiness] < READINESS_RANK[context_level]):
+        errors.append("readiness_more_optimistic_than_context")
     if prescription.get("decision") not in DECISIONS:
         errors.append("decision must be one of as_planned, downshift, rest_or_recovery, ask")
     if readiness == "red" and session_type not in RECOVERY_SESSIONS:
