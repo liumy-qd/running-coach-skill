@@ -154,7 +154,10 @@ def build_plan(spec: dict[str, Any]) -> dict[str, Any]:
                 if wd == quality_long_day and phase != "taper" or (phase == "taper" and wd == quality_long_day and weeks_left == 2):
                     days.append(_day(day, "long_run", False, phase, long_km, f"长距离 {long_km}km，轻松可对话"))
                     continue
-                if wd in quality_weekdays and phase != "race_week":
+                # 比赛周（phase_of 归入 taper）race 日之后的日期不得再排质量课：
+                # 校验器抓过 W8 赛后次日仍排阈值（质量课间隔 1 天）。taper 末周赛前
+                # 也不再加长距离（weeks_left==1 无赛前日，自然落空）。
+                if wd in quality_weekdays and phase != "race_week" and day < race_date:
                     has_interval_slot = any(s.get("type") == "interval" for s in fixed_slots)
                     kind = "interval" if has_interval_slot else "threshold"
                     fixed = wd in fixed_weekdays
@@ -187,7 +190,7 @@ def build_plan(spec: dict[str, Any]) -> dict[str, Any]:
         "target": {"time_sec": spec.get("target_time_sec"), "note": str(spec.get("target_note") or "")},
         "weeks": weeks,
         "assumptions": [
-            f"起点周量 {start_km}km，峰值 {peak_km}km",
+            f"起点周量 {round(start_km, 1)}km，峰值 {round(peak_km, 1)}km",
             "固定课：" + ("、".join(f"{s.get('weekday')}{s.get('type') or ''}" for s in fixed_slots) or "未提供"),
             "阈值口径见 references/metrics.md 计划级阈值",
         ],
