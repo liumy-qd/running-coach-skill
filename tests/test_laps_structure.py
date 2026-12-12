@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import unittest
 from datetime import date, timedelta
@@ -26,6 +27,10 @@ def lap(index, distance_km, seconds, hr=None):
         "avgPace": seconds / distance_km if distance_km else None,
         "avgHr": hr,
     }
+
+
+def _marathon_payload():
+    return json.loads((ROOT / "examples" / "laps-marathon.json").read_text(encoding="utf-8"))
 
 
 class TestCertifiedSplit(unittest.TestCase):
@@ -127,6 +132,14 @@ class TestIntervalStructure(unittest.TestCase):
         structure = analyze_laps.interval_structure(laps)
         self.assertFalse(structure["available"])
 
+    def test_race_with_slowdown_is_not_an_interval_session(self):
+        """30km 匀速 + 中途掉速：快慢两簇来自掉速段，不能把前 30 公里读成间歇的「一组」。"""
+        laps = [lap(i, 1.0, 300, hr=150) for i in range(1, 31)]
+        laps += [lap(31, 1.0, 400, hr=140), lap(32, 1.0, 300, hr=155)]
+        structure = analyze_laps.interval_structure(laps)
+        self.assertFalse(structure["available"])
+        self.assertEqual(structure["reason"], "fast_segment_too_long")
+
 
 class TestRaceSessionEndToEnd(unittest.TestCase):
     """合成半马：4 圈逐段 + 末圈摔倒，走 build_analysis 全链路。"""
@@ -143,6 +156,102 @@ class TestRaceSessionEndToEnd(unittest.TestCase):
         self.assertAlmostEqual(split["elapsed_seconds"], 5060.0 + 1.0975 * 500 / 1.58, delta=2.0)
         # 末圈 1.58km @5:16 对比前 3km 均 4:16 → +23.6%：mild（slow/stopped 由专项用例覆盖）
         self.assertEqual(analysis["finish_anomaly"]["level"], "mild_slowdown")
+
+
+class TestMultiGroupPayload(unittest.TestCase):
+    """COROS 对同一场活动给多种聚合（5km/10km/1km/整场），每组各自覆盖全程。"""
+
+    def test_finest_group_is_used_and_groups_are_not_flattened(self):
+        data = _marathon_payload()
+        group = analyze_laps.finest_group(data)
+        self.assertEqual(group["type"], 2)
+        self.assertEqual(len(group["laps"]), 43)
+        analysis = analyze_laps.build_analysis(data)
+        # 摊平相接会把四组加成 58 圈、170 公里；只能是最细一组的 43 圈
+        self.assertEqual(analysis["lap_group"], {"type": 2, "lap_count": 43})
+        self.assertEqual(analysis["summary"]["lap_count"], 43)
+        self.assertAlmostEqual(analysis["summary"]["distance_km"], 42.2, places=2)
+
+    def test_total_group_is_still_used_for_the_overall_line(self):
+        analysis = analyze_laps.build_analysis(_marathon_payload())
+        self.assertEqual(analysis["total_summary"]["lap_count"], 1)
+        self.assertAlmostEqual(analysis["total_summary"]["distance_km"], 42.2, places=2)
+
+
+class TestMarathonMarks(unittest.TestCase):
+    def test_full_marathon_marks_appear_once_distance_reaches_them(self):
+        splits = analyze_laps.build_analysis(_marathon_payload())["certified_splits"]
+        for key in ("5km", "10km", "half_marathon", "30km", "35km", "40km", "marathon"):
+            self.assertIn(key, splits)
+        # 40km 点：前 40 公里 = 25:12 + 38×5:00 + 3×(6:30−5:00)
+        self.assertEqual(splits["40km"]["elapsed"], "3:24:42")
+        self.assertEqual(splits["30km"]["elapsed"], "2:30:12")
+
+    def test_short_activity_keeps_only_reached_marks(self):
+        splits = analyze_laps.certified_splits([lap(i, 1.0, 300) for i in range(1, 13)])
+        self.assertEqual(sorted(splits), ["10km", "5km"])
+
+
+class TestSlowdownEpisodes(unittest.TestCase):
+    def _steady(self, count=10, hr=150):
+        return [lap(i, 1.0, 300, hr=hr) for i in range(1, count + 1)]
+
+    def test_hr_drop_while_pace_drops_is_not_a_bonk(self):
+        """配速掉、心率不升反降 = 走停/补给/抽筋；丢时按超出基准的部分累加。"""
+        laps = self._steady(30) + [lap(i, 1.0, 390, hr=142) for i in (31, 32, 33)] + self._steady(9, hr=155)
+        for i, item in enumerate(laps[33:], start=34):
+            item["lapIndex"] = i
+        result = analyze_laps.slowdown_episodes(laps)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["reference_pace"], "5:00/km")
+        self.assertEqual(result["episode_count"], 1)
+        episode = result["episodes"][0]
+        self.assertEqual((episode["from_km"], episode["to_km"]), (30.0, 33.0))
+        self.assertEqual(episode["pace"], "6:30/km")
+        self.assertEqual(episode["hr_before"], 150.0)
+        self.assertEqual(episode["signature"], "non_cardiac")
+        self.assertEqual(episode["lost_seconds"], 270)
+        self.assertEqual(result["total_lost_seconds"], 270)
+
+    def test_hr_rise_while_pace_drops_is_fatigue(self):
+        laps = self._steady(20) + [lap(i, 1.0, 390, hr=163) for i in (21, 22)]
+        result = analyze_laps.slowdown_episodes(laps)
+        self.assertEqual(result["episodes"][0]["signature"], "cardiac")
+
+    def test_flat_hr_is_left_to_the_coach(self):
+        laps = self._steady(20) + [lap(i, 1.0, 390, hr=151) for i in (21, 22)]
+        result = analyze_laps.slowdown_episodes(laps)
+        self.assertEqual(result["episodes"][0]["signature"], "flat")
+
+    def test_warmup_laps_are_not_a_slowdown(self):
+        laps = [lap(1, 1.0, 420, hr=120), lap(2, 1.0, 420, hr=125)] + self._steady(8)
+        for i, item in enumerate(laps[2:], start=3):
+            item["lapIndex"] = i
+        result = analyze_laps.slowdown_episodes(laps)
+        self.assertEqual(result["episodes"], [])
+
+    def test_each_slow_run_is_one_episode(self):
+        laps = self._steady(36)
+        for index in (30, 32, 34):  # 第 31、33、35 公里各慢一圈
+            laps[index]["time"] = 390
+            laps[index]["avgPace"] = 390.0
+        result = analyze_laps.slowdown_episodes(laps)
+        self.assertEqual(result["episode_count"], 3)
+        self.assertEqual([item["from_km"] for item in result["episodes"]], [30.0, 32.0, 34.0])
+
+    def test_short_or_interval_sessions_are_not_judged(self):
+        self.assertFalse(analyze_laps.slowdown_episodes(self._steady(4))["available"])
+        self.assertFalse(analyze_laps.slowdown_episodes([])["available"])
+        interval = json.loads((ROOT / "examples" / "laps.json").read_text(encoding="utf-8"))
+        # 间歇课的慢圈就是组间恢复：interval_structure 可用时不出掉速段
+        self.assertIsNone(analyze_laps.build_analysis(interval)["slowdown_episodes"])
+
+    def test_race_gets_slowdown_episodes_in_build_analysis(self):
+        analysis = analyze_laps.build_analysis(_marathon_payload())
+        self.assertFalse(analysis["interval_structure"]["available"])
+        slowdown = analysis["slowdown_episodes"]
+        self.assertEqual(slowdown["episode_count"], 1)
+        self.assertEqual(slowdown["episodes"][0]["lost_seconds"], 270)
 
 
 if __name__ == "__main__":

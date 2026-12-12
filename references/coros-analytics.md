@@ -120,7 +120,11 @@
 - 1 km / 5 km / 10 km 分段摘要。
 - 后半程漂移。
 - 间歇候选和快速段衰减。
+- 标准距离点用时（`certified_splits`）与末段异常（`finish_anomaly`）。
+- 掉速段（`slowdown_episodes`）：位置、丢时与心率签名，匀速型活动才有；间歇课看 `interval_structure`。
 - 长跑风险标记。
+
+`lapGroups` 是同一场活动的多种聚合（1 km / 5 km / 10 km / 整场），脚本只取最细的一组做逐圈分析；自己读原始 JSON 时同样不要把各组当成前后相接的段落。
 
 将 COROS MCP 文本结果交给 `scripts/build_coros_summary.py`，可提取体能、恢复、训练负荷、运动记录、覆盖度、基线和风险。
 

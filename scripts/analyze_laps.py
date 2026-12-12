@@ -58,6 +58,16 @@ def find_group(data: dict[str, Any], target_type: int | None = None) -> dict[str
     return max(groups_with_laps, key=lambda group: len(group.get("laps") or []))
 
 
+def finest_group(data: dict[str, Any]) -> dict[str, Any] | None:
+    """逐圈分析用的那一组圈。
+
+    COROS 的 lapGroups 是同一场活动的多种聚合（1 km / 5 km / 10 km / 整场，2026-12 实测
+    type=2/11/12/-1，每组各自覆盖全程），不是前后相接的段落——只能取一组分析。
+    把各组摊平相接会让同一场跑被重复计数，末尾还接上一圈「整场」。优先 1 km 自动分段
+    （type 2，其次 10），没有就取圈数最多的一组。"""
+    return find_group(data, 2) or find_group(data, 10) or find_group(data)
+
+
 def summarize_laps(laps: list[dict[str, Any]]) -> dict[str, Any]:
     distances = [km(lap.get("distance")) for lap in laps]
     times = [float(lap.get("time") or 0) for lap in laps]
@@ -348,6 +358,10 @@ def _fast_cutoff(paces: list[float]) -> float | None:
     return cutoff if best_gap >= 0.08 else None
 
 
+# 间歇的「一组」不会太长：快段超过这个距离就是整段节奏（references/metrics.md「圈速与比赛读数」）
+INTERVAL_REP_MAX_KM = 5.0
+
+
 def interval_structure(laps: list[dict[str, Any]]) -> dict[str, Any]:
     """把圈按配速分成快段与恢复段，归组为「组 + 组间恢复」的结构。
 
@@ -395,6 +409,10 @@ def interval_structure(laps: list[dict[str, Any]]) -> dict[str, Any]:
     for i, (kind, group) in enumerate(groups):
         stats = lap_stats(group)
         if kind:
+            if stats["distance_km"] > INTERVAL_REP_MAX_KM:
+                # 单个快段过长：这是比赛或长距离里的整体节奏（如前 30 公里匀速段），
+                # 快慢两簇来自中途的掉速段——不能读成间歇结构
+                return {"available": False, "reason": "fast_segment_too_long", "reps": []}
             rep_number += 1
             out.append({"rep": rep_number, "kind": "fast", **stats})
         elif out and out[-1].get("kind") == "fast" and i + 1 < len(groups):
@@ -411,18 +429,156 @@ def interval_structure(laps: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_SPLIT_MARKS = (
+    ("5km", 5.0), ("10km", 10.0), ("half_marathon", 21.0975),
+    ("30km", 30.0), ("35km", 35.0), ("40km", 40.0), ("marathon", 42.195),
+)
+
+# 慢段识别（references/metrics.md「圈速与比赛读数」）
+SLOW_LAP_PCT = 0.12
+HR_SIGNATURE_BPM = 3
+SLOW_EPISODE_MAX = 6
+
+
 def certified_splits(laps: list[dict[str, Any]]) -> dict[str, Any]:
-    """标准距离处的用时：5km / 10km / 半马，总距离覆盖到哪算到哪。
+    """标准距离处的用时：5km / 10km / 半马 / 30km / 35km / 40km / 全马，总距离覆盖到哪算到哪。
 
     比赛的「性能读数」要看认证距离处的用时，不是手表总表显（含终点后的意外）。"""
     total = sum(km(lap.get("distance")) for lap in laps)
     out: dict[str, Any] = {}
-    for key, mark in (("5km", 5.0), ("10km", 10.0), ("half_marathon", 21.0975)):
+    for key, mark in _SPLIT_MARKS:
         if total >= mark:
             split = certified_split(laps, mark)
             if split:
                 out[key] = split
     return out
+
+
+_SLOWDOWN_NOTES = {
+    "non_cardiac": "配速掉下去时心率不升反降：走停、补给站、如厕、抽筋这类外因的签名，不是心肺撞墙——先问这几公里发生了什么",
+    "cardiac": "配速下降的同时心率反而更高：疲劳掉速（撞墙）的签名",
+    "flat": "配速下降、心率基本持平：可能是主动降速、地形或风，结合赛道确认",
+    "unknown": "没有可对比的心率，判断不了掉速类型",
+}
+
+
+def slowdown_episodes(laps: list[dict[str, Any]]) -> dict[str, Any]:
+    """连续慢段（比赛里的「爆点」）：比基准配速慢 SLOW_LAP_PCT 以上的整圈连成一段，
+    给出位置、丢时和心率签名。
+
+    基准取首圈以外整圈配速的中位数，所以只适用于匀速型活动（比赛、长距离、节奏跑）；
+    间歇课的慢圈就是组间恢复，调用方在 interval_structure 可用时不调用本函数。
+    心率签名区分两种掉速：慢段平均心率比段前正常圈不升反降 = 外因（走停/补给/抽筋），
+    抬升 = 疲劳掉速。丢时 = 慢圈内超出基准配速的时间逐圈累加。
+    从第一圈就开始的慢段是热身，不算。"""
+    distances = [km(lap.get("distance")) for lap in laps if km(lap.get("distance")) > 0]
+    if not distances:
+        return {"available": False, "reason": "laps_insufficient", "episodes": []}
+    # 「整圈」按本组圈的典型长度认定，末尾不足一圈的零头不参与
+    full_floor = median(distances) * 0.8
+
+    def is_full(lap: dict[str, Any]) -> bool:
+        return km(lap.get("distance")) >= full_floor and lap_pace(lap) is not None
+
+    full = [lap for lap in laps if is_full(lap)]
+    if len(full) < 5:
+        return {"available": False, "reason": "laps_insufficient", "episodes": []}
+    reference = median(lap_pace(lap) for lap in full[1:])
+    slow_cutoff = reference * (1 + SLOW_LAP_PCT)
+
+    def is_slow(lap: dict[str, Any]) -> bool:
+        return is_full(lap) and (lap_pace(lap) or 0) >= slow_cutoff
+
+    runs: list[tuple[int, int]] = []  # 慢段的 [起, 止) 圈下标
+    start: int | None = None
+    for index, lap in enumerate(laps):
+        if is_slow(lap):
+            if start is None:
+                start = index
+        elif start is not None:
+            runs.append((start, index))
+            start = None
+    if start is not None:
+        runs.append((start, len(laps)))
+    episodes = [
+        _slowdown_episode(laps, begin, end, reference, is_slow)
+        for begin, end in runs
+        if begin > 0
+    ]
+
+    kept = sorted(episodes, key=lambda item: -item["lost_seconds"])[:SLOW_EPISODE_MAX]
+    kept.sort(key=lambda item: item["from_km"])
+    out: dict[str, Any] = {
+        "available": True,
+        "reference_pace": pace_text(reference),
+        "slow_threshold_pace": pace_text(slow_cutoff),
+        "episode_count": len(episodes),
+        "total_lost_seconds": round(sum(item["lost_seconds"] for item in episodes)),
+        "episodes": kept,
+    }
+    if len(episodes) > SLOW_EPISODE_MAX:
+        out["note_truncated"] = f"共 {len(episodes)} 段，仅列出丢时最多的 {SLOW_EPISODE_MAX} 段"
+    return out
+
+
+def _time_weighted(laps: list[dict[str, Any]], field: str) -> float | None:
+    """按圈时长加权平均某个逐圈指标（心率/步频）；没有可用值返回 None。"""
+    pairs = [
+        (float(lap[field]), float(lap.get("time") or 0))
+        for lap in laps
+        if isinstance(lap.get(field), (int, float)) and float(lap.get("time") or 0) > 0
+    ]
+    if not pairs:
+        return None
+    return sum(value * seconds for value, seconds in pairs) / sum(seconds for _, seconds in pairs)
+
+
+def _slowdown_episode(
+    laps: list[dict[str, Any]], begin: int, end: int, reference: float, is_slow: Any,
+) -> dict[str, Any]:
+    run = laps[begin:end]
+    run_distance = sum(km(lap.get("distance")) for lap in run)
+    run_seconds = sum(float(lap.get("time") or 0) for lap in run)
+    hr_in = _time_weighted(run, "avgHr")
+    # 段前心率取紧挨着的正常圈（跳过更早的慢段），最多 3 圈
+    before: list[dict[str, Any]] = []
+    for lap in reversed(laps[:begin]):
+        if not is_slow(lap) and isinstance(lap.get("avgHr"), (int, float)):
+            before.append(lap)
+            if len(before) == 3:
+                break
+    hr_before = _time_weighted(before, "avgHr")
+    if hr_in is None or hr_before is None:
+        signature = "unknown"
+        hr_delta = None
+    else:
+        hr_delta = round(hr_in - hr_before, 1)
+        if hr_delta <= -HR_SIGNATURE_BPM:
+            signature = "non_cardiac"
+        elif hr_delta >= HR_SIGNATURE_BPM:
+            signature = "cardiac"
+        else:
+            signature = "flat"
+    cadence = _time_weighted(run, "avgCadence")
+    from_km = sum(km(lap.get("distance")) for lap in laps[:begin])
+    lost = sum(
+        max(0.0, (lap_pace(lap) or 0) - reference) * km(lap.get("distance")) for lap in run
+    )
+    return {
+        "first_lap": run[0].get("lapIndex"),
+        "last_lap": run[-1].get("lapIndex"),
+        "from_km": round(from_km, 1),
+        "to_km": round(from_km + run_distance, 1),
+        "distance_km": round(run_distance, 2),
+        "pace": pace_text(run_seconds / run_distance),
+        "avg_hr": round(hr_in, 1) if hr_in is not None else None,
+        "hr_before": round(hr_before, 1) if hr_before is not None else None,
+        "hr_delta_bpm": hr_delta,
+        "avg_cadence": round(cadence, 1) if cadence is not None else None,
+        "lost_seconds": round(lost),
+        "signature": signature,
+        "note": _SLOWDOWN_NOTES[signature],
+    }
 
 
 def risk_flags(
@@ -445,9 +601,9 @@ def risk_flags(
 
 
 def build_analysis(data: dict[str, Any]) -> dict[str, Any]:
+    selected_group = finest_group(data)
     one_km_group = find_group(data, 2) or find_group(data, 10)
     five_km_group = find_group(data, 11)
-    selected_group = one_km_group or find_group(data)
     laps = selected_group.get("laps", []) if selected_group else []
     total_group = find_group(data, -1)
     total_laps = total_group.get("laps", []) if total_group else laps
@@ -463,9 +619,12 @@ def build_analysis(data: dict[str, Any]) -> dict[str, Any]:
     one_km_stability = segment_stability(one_km_group)
     five_km_stability = segment_stability(five_km_group)
     structure = interval_structure(laps)
+    # 间歇课的慢圈就是组间恢复，不走慢段识别；匀速型活动（比赛、长距离）才找掉速段
+    slowdown = None if structure.get("available") else slowdown_episodes(laps)
     return {
         "schema_version": "2.0",
         "activity": {"labelId": data.get("labelId"), "sportType": data.get("sportType")},
+        "lap_group": {"type": selected_group.get("type"), "lap_count": len(laps)} if selected_group else None,
         "summary": lap_summary,
         "total_summary": total_summary,
         "first_half": first_summary,
@@ -478,6 +637,8 @@ def build_analysis(data: dict[str, Any]) -> dict[str, Any]:
         # 认证距离处用时与末段异常：比赛复盘必看（手表总表显含终点后的意外）
         "certified_splits": certified_splits(laps),
         "finish_anomaly": finish_anomaly(laps),
+        # 掉速段（「爆点」）：位置、丢时与心率签名；间歇课为 None
+        "slowdown_episodes": slowdown,
         "segment_stability": {"one_km": one_km_stability, "five_km": five_km_stability},
         "risk_flags": risk_flags(lap_summary, drift, intervals, five_km_stability),
     }
@@ -513,6 +674,30 @@ def build_markdown(data: dict[str, Any]) -> str:
         lines.extend(f"- {note}" for note in drift["notes"])
     if risk_items:
         lines.extend(f"- [{item['severity']}] {item['detail']}" for item in risk_items)
+    if analysis["certified_splits"]:
+        lines.extend(["", "## 标准距离点用时", ""])
+        for key, split in analysis["certified_splits"].items():
+            lines.append(f"- {key}：{split['elapsed']}（{split['pace']}）")
+    if analysis["finish_anomaly"].get("available"):
+        lines.extend(["", "## 末段", ""])
+        lines.append(f"- {analysis['finish_anomaly']['level']}：{analysis['finish_anomaly']['note']}")
+    slowdown = analysis.get("slowdown_episodes")
+    if slowdown and slowdown.get("available") and slowdown["episodes"]:
+        lines.extend(["", "## 掉速段", ""])
+        lines.append(
+            f"- 基准配速 {slowdown['reference_pace']}，慢于 {slowdown['slow_threshold_pace']} 的连续整圈算一段；"
+            f"共 {slowdown['episode_count']} 段，合计丢时约 {slowdown['total_lost_seconds']} 秒"
+        )
+        for item in slowdown["episodes"]:
+            lines.append(
+                f"- 第 {item['from_km']:.0f}-{item['to_km']:.0f} 公里：{item['pace']}，平均心率 {item['avg_hr']}"
+                f"（段前 {item['hr_before']}），丢时 {item['lost_seconds']} 秒，签名 {item['signature']}"
+            )
+        seen: list[str] = []
+        for item in slowdown["episodes"]:
+            if item["signature"] not in seen:
+                seen.append(item["signature"])
+                lines.append(f"- {item['signature']}：{item['note']}")
     if segment_stability_result["five_km"].get("available"):
         item = segment_stability_result["five_km"]
         lines.extend(["", "## 5 km 分段稳定性", ""])

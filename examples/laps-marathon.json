@@ -1,0 +1,645 @@
+{
+ "source": "activityDetail",
+ "labelId": "synthetic-marathon-example",
+ "sportType": 100,
+ "mode": 8,
+ "subMode": 1,
+ "columns": [
+  {
+   "name": "lapIndex",
+   "label": "圈数"
+  },
+  {
+   "name": "distance",
+   "label": "距离"
+  },
+  {
+   "name": "time",
+   "label": "时间"
+  },
+  {
+   "name": "totalLength",
+   "label": "累计时间"
+  },
+  {
+   "name": "avgPace",
+   "label": "平均配速"
+  },
+  {
+   "name": "avgHr",
+   "label": "平均心率"
+  },
+  {
+   "name": "maxHr",
+   "label": "最大心率"
+  },
+  {
+   "name": "avgCadence",
+   "label": "平均步频"
+  }
+ ],
+ "lapGroups": [
+  {
+   "type": 11,
+   "lapDistance": 500000,
+   "fastLapIndexList": [
+    1
+   ],
+   "laps": [
+    {
+     "lapIndex": 1,
+     "distance": 500000,
+     "time": 1512,
+     "avgPace": 302.4,
+     "avgHr": 148,
+     "maxHr": 153,
+     "avgCadence": 186
+    },
+    {
+     "lapIndex": 2,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 3,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 4,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 5,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 6,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 7,
+     "distance": 500000,
+     "time": 1770,
+     "avgPace": 354.0,
+     "avgHr": 146,
+     "maxHr": 158,
+     "avgCadence": 172
+    },
+    {
+     "lapIndex": 8,
+     "distance": 500000,
+     "time": 1500,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 9,
+     "distance": 220000,
+     "time": 652,
+     "avgPace": 296.36,
+     "avgHr": 156,
+     "maxHr": 170,
+     "avgCadence": 187
+    }
+   ]
+  },
+  {
+   "type": 12,
+   "lapDistance": 1000000,
+   "fastLapIndexList": [
+    1
+   ],
+   "laps": [
+    {
+     "lapIndex": 1,
+     "distance": 1000000,
+     "time": 3012,
+     "avgPace": 301.2,
+     "avgHr": 149,
+     "maxHr": 153,
+     "avgCadence": 186
+    },
+    {
+     "lapIndex": 2,
+     "distance": 1000000,
+     "time": 3000,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 3,
+     "distance": 1000000,
+     "time": 3000,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187
+    },
+    {
+     "lapIndex": 4,
+     "distance": 1000000,
+     "time": 3270,
+     "avgPace": 327.0,
+     "avgHr": 150,
+     "maxHr": 158,
+     "avgCadence": 179
+    },
+    {
+     "lapIndex": 5,
+     "distance": 220000,
+     "time": 652,
+     "avgPace": 296.36,
+     "avgHr": 156,
+     "maxHr": 170,
+     "avgCadence": 187
+    }
+   ]
+  },
+  {
+   "type": 2,
+   "lapDistance": 100000,
+   "fastLapIndexList": [
+    41
+   ],
+   "laps": [
+    {
+     "lapIndex": 1,
+     "distance": 100000,
+     "time": 312,
+     "avgPace": 312.0,
+     "avgHr": 138,
+     "maxHr": 146,
+     "avgCadence": 182,
+     "totalLength": 312.0
+    },
+    {
+     "lapIndex": 2,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 612.0
+    },
+    {
+     "lapIndex": 3,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 912.0
+    },
+    {
+     "lapIndex": 4,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 1212.0
+    },
+    {
+     "lapIndex": 5,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 1512.0
+    },
+    {
+     "lapIndex": 6,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 1812.0
+    },
+    {
+     "lapIndex": 7,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 2112.0
+    },
+    {
+     "lapIndex": 8,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 2412.0
+    },
+    {
+     "lapIndex": 9,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 2712.0
+    },
+    {
+     "lapIndex": 10,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 3012.0
+    },
+    {
+     "lapIndex": 11,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 3312.0
+    },
+    {
+     "lapIndex": 12,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 3612.0
+    },
+    {
+     "lapIndex": 13,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 3912.0
+    },
+    {
+     "lapIndex": 14,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 4212.0
+    },
+    {
+     "lapIndex": 15,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 4512.0
+    },
+    {
+     "lapIndex": 16,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 4812.0
+    },
+    {
+     "lapIndex": 17,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 5112.0
+    },
+    {
+     "lapIndex": 18,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 5412.0
+    },
+    {
+     "lapIndex": 19,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 5712.0
+    },
+    {
+     "lapIndex": 20,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 6012.0
+    },
+    {
+     "lapIndex": 21,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 6312.0
+    },
+    {
+     "lapIndex": 22,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 6612.0
+    },
+    {
+     "lapIndex": 23,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 6912.0
+    },
+    {
+     "lapIndex": 24,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 7212.0
+    },
+    {
+     "lapIndex": 25,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 7512.0
+    },
+    {
+     "lapIndex": 26,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 7812.0
+    },
+    {
+     "lapIndex": 27,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 8112.0
+    },
+    {
+     "lapIndex": 28,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 8412.0
+    },
+    {
+     "lapIndex": 29,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 8712.0
+    },
+    {
+     "lapIndex": 30,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 150,
+     "maxHr": 153,
+     "avgCadence": 187,
+     "totalLength": 9012.0
+    },
+    {
+     "lapIndex": 31,
+     "distance": 100000,
+     "time": 390,
+     "avgPace": 390.0,
+     "avgHr": 142,
+     "maxHr": 150,
+     "avgCadence": 165,
+     "totalLength": 9402.0
+    },
+    {
+     "lapIndex": 32,
+     "distance": 100000,
+     "time": 390,
+     "avgPace": 390.0,
+     "avgHr": 142,
+     "maxHr": 150,
+     "avgCadence": 165,
+     "totalLength": 9792.0
+    },
+    {
+     "lapIndex": 33,
+     "distance": 100000,
+     "time": 390,
+     "avgPace": 390.0,
+     "avgHr": 142,
+     "maxHr": 150,
+     "avgCadence": 165,
+     "totalLength": 10182.0
+    },
+    {
+     "lapIndex": 34,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 10482.0
+    },
+    {
+     "lapIndex": 35,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 10782.0
+    },
+    {
+     "lapIndex": 36,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 11082.0
+    },
+    {
+     "lapIndex": 37,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 11382.0
+    },
+    {
+     "lapIndex": 38,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 11682.0
+    },
+    {
+     "lapIndex": 39,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 11982.0
+    },
+    {
+     "lapIndex": 40,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 12282.0
+    },
+    {
+     "lapIndex": 41,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 12582.0
+    },
+    {
+     "lapIndex": 42,
+     "distance": 100000,
+     "time": 300,
+     "avgPace": 300.0,
+     "avgHr": 155,
+     "maxHr": 158,
+     "avgCadence": 187,
+     "totalLength": 12882.0
+    },
+    {
+     "lapIndex": 43,
+     "distance": 20000,
+     "time": 52,
+     "avgPace": 260.0,
+     "avgHr": 165,
+     "maxHr": 170,
+     "avgCadence": 190,
+     "totalLength": 12934.0
+    }
+   ]
+  },
+  {
+   "type": -1,
+   "lapDistance": 4220000,
+   "fastLapIndexList": [
+    1
+   ],
+   "laps": [
+    {
+     "lapIndex": 1,
+     "distance": 4220000,
+     "time": 12934,
+     "avgPace": 306.49,
+     "avgHr": 150,
+     "maxHr": 170,
+     "avgCadence": 185
+    }
+   ]
+  }
+ ],
+ "sportDataDetails": []
+}
