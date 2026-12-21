@@ -16,7 +16,7 @@ from adaptive import reconcile, adjust, versions
 from training_insights import abilities, race_outlook
 from coros_sync import sync
 from archive_snapshot import read_archive, resolve_archive_dir
-from validate_prescription import validate as validate_prescription
+from validate_prescription import easy_dose_exceeded, validate as validate_prescription
 from evaluate_context import build_evaluation
 
 
@@ -28,11 +28,13 @@ def daily(plan, context, review):
     ready = context["readiness"]
     medical = evaluation["readiness"]["action"] == "stop"
     done = any(s["date"] == date and s["km"] is not None for s in review["sessions"])
-    restricted = not ready["quality_allowed"] or (
+    keep_easy = (
         session
-        and (session["is_quality"] or session["session_type"] == "long_run")
-        and context["coverage"]["score"] < 0.65
+        and session["session_type"] == "easy_run"
+        and ready["easy_plan_allowed"]
+        and not easy_dose_exceeded(session, "yellow")
     )
+    restricted = not ready["quality_allowed"] and not keep_easy
     reasons = [f["detail"] for f in context["risk_flags"] if f.get("detail")]
     if not session or medical or done or ready["level"] == "red" or session["session_type"] == "rest":
         candidate = {"type": "rest", "intensity": "rest"}
@@ -46,11 +48,7 @@ def daily(plan, context, review):
             "intensity": "easy",
             "duration_min": min(30, session["duration_min"] or 30),
         }
-        if (
-            session["session_type"] == "race"
-            or context["restart"]["confirm_gap"]
-            or context["restart"]["injury"]
-        ):
+        if session["session_type"] == "race" or context["restart"]["injury"]:
             candidate = {"type": "rest", "intensity": "rest"}
     else:
         candidate = {
@@ -72,7 +70,14 @@ def daily(plan, context, review):
         "confidence": context["coverage"]["score"],
         "session": candidate,
         "evidence_window": {"start": window["start"], "end": date},
-        "evidence": [{"source": context["baselines"]["source"], "training": window["training"]}],
+        "evidence": [
+            {
+                "source": context["baselines"]["source"],
+                "training": window["training"],
+                "load_ratio": context["baselines"]["training"]["latest_load_ratio"],
+                "quality_basis": ready["quality_evidence"],
+            }
+        ],
         "stop_rules": [evaluation["next_action"]["stop_rule"]],
         "downshift_option": evaluation["next_action"]["downshift_option"],
         "missing_data": context["coverage"]["missing"],

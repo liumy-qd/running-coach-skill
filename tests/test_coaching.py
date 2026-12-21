@@ -246,6 +246,69 @@ class Plans(unittest.TestCase):
         data["bundle"]["subjective"] = {"chest_pain": True}
         self.assertTrue(run("daily", data)["action"]["stop_only"])
 
+    def test_missing_or_bad_watch_data_preserves_easy_run(self):
+        p = plan()
+        planned = p["weeks"][0]["days"][2]
+        self.assertEqual(planned["session_type"], "easy_run")
+        for readings in (
+            {"activities": [], "recovery": {}},
+            {
+                "activities": [{"date": "2026-12-29", "distance_km": 6}],
+                "recovery": {"recovery_percent": 78},
+            },
+            {
+                "activities": [{"date": "2026-12-29", "distance_km": 6}],
+                "recovery": {"recovery_percent": 125},
+            },
+            {"activities": [{"date": "2026-12-20", "distance_km": 6}], "recovery": {}},
+        ):
+            with self.subTest(readings=readings):
+                data = bundle(planned["date"], **readings)
+                result = run("daily", {"bundle": data, "plan": p})
+                self.assertTrue(result["checked"]["valid"])
+                self.assertEqual(result["action"]["duration_min"], planned["duration_min"])
+                self.assertFalse(result["readiness"]["quality_allowed"])
+                self.assertNotEqual(result["readiness"]["level"], "red")
+                revision = run("adjust", {"bundle": data, "plan": p})["revision"]
+                self.assertTrue(revision["valid"])
+                self.assertEqual(revision["changes"], [])
+        invalid = build_context(bundle(recovery={"recovery_percent": 125}))
+        self.assertIn("recovery", invalid["coverage"]["missing"])
+        self.assertEqual(invalid["readiness"]["level"], "green")
+
+    def test_partial_coverage_quality_requires_recent_load_and_explicit_feedback(self):
+        day = "2026-12-29"
+        data = {
+            "bundle": bundle(
+                day,
+                activities=[{"date": "2026-12-28", "distance_km": 6}],
+                recovery={},
+                training_load=[{"date": "2026-12-28", "load_ratio": 1.05}],
+            ),
+            "plan": plan(),
+        }
+        self.assertEqual(run("daily", data)["action"]["type"], "easy_run")
+        data["bundle"]["subjective"] = {"feels_normal": True}
+        result = run("daily", data)
+        self.assertLess(result["coverage"]["score"], 0.65)
+        self.assertEqual(result["action"]["type"], "interval")
+        self.assertEqual(result["readiness"]["quality_evidence"], "training_load_and_self_report")
+        data["bundle"]["subjective"]["fatigue_score"] = 8
+        self.assertEqual(run("daily", data)["action"]["type"], "easy_run")
+        data["bundle"]["subjective"] = {"feels_normal": True, "pain_affects_gait": True}
+        self.assertTrue(run("daily", data)["action"]["stop_only"])
+
+    def test_missing_data_does_not_hide_known_risk(self):
+        day = "2026-12-30"
+        p = plan()
+        data = bundle(
+            day,
+            activities=[],
+            recovery={},
+            training_load=[{"date": day, "load_ratio": 1.7}],
+        )
+        self.assertEqual(run("daily", {"bundle": data, "plan": p})["action"]["type"], "rest")
+
     def test_race_segments_and_station(self):
         report = race_outlook(
             build_context(bundle()),

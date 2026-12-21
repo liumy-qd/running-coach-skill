@@ -33,6 +33,8 @@ def choose_readiness(summary: dict[str, Any]) -> dict[str, Any]:
         )
         if any(f.get("code") in ("medical_red_flag","gait_altering_pain") for f in flags):
             level, action, training = "red", "stop", "立即停止训练，寻求专业评估。"
+        elif readiness.get("quality_allowed") is False and readiness.get("easy_plan_allowed"):
+            training = "普通轻松跑可按原计划执行。间歇、阈值和长距离先改为轻松跑，或补齐依据后复核。"
         elif level == "green" and readiness.get("quality_allowed") is False:
             training = "仅安排轻松活动，暂不执行质量课或长距离。"
         return {"level": level, "action": action, "training_guidance": training, "reasons": [flag.get("detail") for flag in flags if flag.get("detail")], "flags": flags}

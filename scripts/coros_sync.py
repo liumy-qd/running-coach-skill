@@ -170,7 +170,7 @@ def sync(
     if ready["level"] == "red" or any(f.get("severity") == "high" for f in context["risk_flags"]):
         raise ValueError("红灯暂停同步")
     tool, args = payload(plan, today, day)
-    if (not ready.get("quality_allowed") or context["coverage"]["score"] < 0.65) and (
+    if not ready.get("quality_allowed") and (
         not day or args["course"]["courseName"] != TITLES["easy_run"]
     ):
         raise ValueError("当前仅允许单次轻松课")

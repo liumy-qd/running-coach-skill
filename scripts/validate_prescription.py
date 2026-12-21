@@ -179,10 +179,17 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         errors.append("red_readiness_disallows_hard_intensity")
     if readiness == "yellow" and intensity in HARD_INTENSITIES:
         errors.append("yellow_readiness_disallows_hard_intensity")
+    context_readiness = context.get("readiness") or {}
+    has_alternative_evidence = (
+        context_readiness.get("quality_allowed") is True
+        and context_readiness.get("quality_evidence") == "training_load_and_self_report"
+        and confidence == context.get("coverage", {}).get("score")
+    )
     if (
         session_type in QUALITY_TYPES | LONG_TYPES
         and isinstance(confidence, (int, float))
         and float(confidence) < 0.65
+        and not has_alternative_evidence
     ):
         errors.append("quality_or_long_session_requires_higher_confidence")
     if session_type in QUALITY_TYPES | LONG_TYPES and (

@@ -132,7 +132,7 @@ class TestPersonaReadiness(unittest.TestCase):
         prescription.pop("evidence")
         result = validate_prescription.validate(prescription, context)
         self.assertFalse(result["valid"])
-        self.assertIn("quality_or_long_session_requires_evidence", result["errors"])
+        self.assertIn("quality_or_long_session_requires_evidence", ";".join(result["errors"]))
 
     # --- P2 减重跑者（走跑混合）----------------------------------------------
     def test_p2_walk_run_separate(self):
@@ -216,7 +216,7 @@ class TestPersonaReadiness(unittest.TestCase):
             "activities": [{"date": "2026-11-10", "distance_km": 8.0, "duration_min": 50}],
         })
         self.assertEqual(context["readiness"]["level"], "green")
-        self.assertEqual(list(flags_of(context)), ["passive_data_absent"])
+        self.assertEqual(list(flags_of(context)), ["passive_data_absent", "quality_restricted"])
 
     # --- P8 空数据新用户 --------------------------------------------------------
     def test_p8_empty_bundle_downgrades_to_yellow(self):

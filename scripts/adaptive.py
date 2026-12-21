@@ -177,10 +177,11 @@ def adjust(plan, context, review, horizon=14, unavailable=(), base=None):
                 restrict(d, "医疗警讯，停训待评估" if stop else "不可训练或红灯", stop=True)
             elif d.get("adjusted_on") == today.isoformat():
                 continue
-            elif stage != "resume" or restart["confirm_gap"]:
+            elif stage != "resume":
                 restrict(d, "停训重启，先核实状态", min(scale, 0.8))
             elif day == today and not readiness["quality_allowed"]:
-                restrict(d, "晨检限制", 0.7)
+                if d["session_type"] != "easy_run" or not readiness.get("easy_plan_allowed"):
+                    restrict(d, "晨检限制", 0.7)
             elif too_much and (d["is_quality"] or d["session_type"] == "long_run"):
                 restrict(d, "近期超量或记录待核实，保留课位并降低剂量", 0.7)
                 too_much = False

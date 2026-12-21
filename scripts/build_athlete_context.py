@@ -122,6 +122,7 @@ PASSIVE_METRICS = ("sleep", "sleep_hrv", "resting_hr", "stress", "recovery")
 # 恢复度 90-95% 且无其他负面信号时不因这一项降档：脚本本来就不为 [50,90) 打标，
 # 这里锁住「90 以上不打标」，防止将来有人把阈值收紧到 95。
 RECOVERY_FLAG_BELOW = 50
+QUALITY_COVERAGE_MIN = 0.65
 
 
 def apply_calibration_rules(flags: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -359,6 +360,12 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
         latest_recovery = {}
     if "recovery" in stale:
         latest_recovery = {}
+    recovery_value = as_float(
+        latest_recovery.get("recovery_percent", latest_recovery.get("recoveryPercentage"))
+    )
+    invalid_recovery = recovery_value is not None and not 0 <= recovery_value <= 100
+    if invalid_recovery:
+        latest_recovery = {}
     fresh.update(recovery=latest_recovery, stale=sorted(stale), conflicts=bundle.get("conflicts"))
     coverage_data = coverage(fresh, health, fresh["activities"])
     coverage_data.update(
@@ -395,11 +402,14 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     recovery_percent = as_float(
         latest_recovery.get("recovery_percent", latest_recovery.get("recoveryPercentage"))
     )
-    if recovery_percent is not None and not 0 <= recovery_percent <= 100:
+    if invalid_recovery:
         risk_flags.append(
-            {"code": "invalid_recovery", "severity": "medium", "detail": "恢复数据超出有效范围。"}
+            {
+                "code": "invalid_recovery",
+                "severity": "low",
+                "detail": "恢复读数超出有效范围，本次按缺测处理。",
+            }
         )
-        recovery_percent = None
     if source == "garmin" or str(latest_recovery.get("source", "")).startswith("garmin"):
         recovery_percent = None  # different scale, keep score for longitudinal comparison only
     if recovery_percent is not None and recovery_percent < RECOVERY_FLAG_BELOW:
@@ -571,19 +581,40 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     readiness = (
         "red" if max_severity == "high" else "yellow" if gating_flags or decision_missing else "green"
     )
-    quality_allowed = bool(
-        readiness == "green"
-        and weekly["activity_count"]
-        and (recovery_percent is None or recovery_percent >= 90)
+    # A missing sleep sensor should not outweigh a verified recent load and
+    # an explicit report of normal energy and no pain.
+    alternative_quality_evidence = (
+        load_ratio is not None
+        and 0.8 <= load_ratio <= 1.3
+        and subjective.get("feels_normal") is True
+        and not (as_float(subjective.get("pain_score")) or 0)
     )
-    if not quality_allowed and readiness == "green":
-        risk_flags.append(
-            {
-                "code": "quality_restricted",
-                "severity": "low",
-                "detail": "缺少近期跑步记录或恢复度未达质量课门槛。",
-            }
-        )
+    quality_evidence = (
+        "coverage"
+        if coverage_data["score"] >= QUALITY_COVERAGE_MIN
+        else "training_load_and_self_report"
+        if alternative_quality_evidence
+        else None
+    )
+    quality_allowed = (
+        readiness == "green"
+        and bool(weekly["activity_count"])
+        and (recovery_percent is None or recovery_percent >= 90)
+        and quality_evidence is not None
+    )
+    data_only_warning = all(
+        flag["code"] == "coverage_low" or (flag["code"] == "training_gap" and restart["confirm_gap"])
+        for flag in gating_flags
+    )
+    easy_plan_allowed = readiness == "green" or (readiness == "yellow" and data_only_warning)
+    if readiness == "green" and not quality_allowed:
+        if not weekly["activity_count"]:
+            detail = "缺少近期跑步记录，暂缓质量课或长距离。"
+        elif recovery_percent is not None and recovery_percent < 90:
+            detail = "恢复度未达质量课门槛，原定普通轻松跑可保留。"
+        else:
+            detail = "质量课依据不足，优先核对近期负荷和今天的体感、疼痛情况。"
+        risk_flags.append({"code": "quality_restricted", "severity": "low", "detail": detail})
     return {
         "schema_version": "2.0",
         "as_of": as_of,
@@ -635,6 +666,8 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
         "readiness": {
             "level": readiness,
             "quality_allowed": quality_allowed,
+            "quality_evidence": quality_evidence if quality_allowed else None,
+            "easy_plan_allowed": easy_plan_allowed,
             "action": "rest_or_recovery"
             if readiness == "red"
             else "downshift"
