@@ -216,7 +216,7 @@ class TestPersonaReadiness(unittest.TestCase):
             "activities": [{"date": "2026-11-10", "distance_km": 8.0, "duration_min": 50}],
         })
         self.assertEqual(context["readiness"]["level"], "green")
-        self.assertEqual(list(flags_of(context)), ["passive_data_absent", "quality_restricted"])
+        self.assertEqual(list(flags_of(context)), ["passive_data_absent", "plan_unchanged_with_missing_data"])
 
     # --- P8 空数据新用户 --------------------------------------------------------
     def test_p8_empty_bundle_downgrades_to_yellow(self):

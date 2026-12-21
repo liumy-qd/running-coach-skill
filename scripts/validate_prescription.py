@@ -119,7 +119,26 @@ def easy_dose_exceeded(session, level):
     return total(session, "duration_min") >= 90 or total(session, "distance_km") >= 18
 
 
-def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
+def session_from_plan(day):
+    session = {
+        "type": day["session_type"],
+        "intensity": day["intensity"],
+        "duration_min": day["duration_min"],
+        "distance_km": day["distance_km"],
+        "purpose": day["description"],
+    }
+    for field in ("hard_min", "repeats", "goal_pace_sec_km", "reference_pace_sec_km"):
+        if day.get(field) is not None:
+            session[field] = day[field]
+    return session
+
+
+def validate(
+    prescription: dict[str, Any],
+    context: dict[str, Any] | None = None,
+    *,
+    planned_day: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if not isinstance(prescription, dict):
         return conservative("invalid_prescription")
     context = context or {}
@@ -142,7 +161,20 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         "feedback_questions",
         "next_checkpoint",
     ]
-    check_session(session, readiness, errors)
+    context_readiness = context.get("readiness") or {}
+    context_level = str(context_readiness.get("level") or "").lower()
+    # The plan workflow passes a validated day separately. An LLM-provided
+    # prescription alone cannot turn missing data into a quality session.
+    keeping_plan = (
+        planned_day is not None
+        and readiness == context_level
+        and readiness in {"green", "yellow"}
+        and decision == "as_planned"
+        and context_readiness.get("existing_plan_allowed") is True
+        and planned_day["date"] == context.get("coverage", {}).get("as_of")
+        and session == session_from_plan(planned_day)
+    )
+    check_session(session, "green" if keeping_plan else readiness, errors)
     try:
         window = prescription["evidence_window"]
         if date.fromisoformat(window["start"]) > date.fromisoformat(window["end"]):
@@ -157,7 +189,6 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         errors.append("readiness must be green, yellow, or red")
     # 处方 readiness 只允许比上下文更保守（如用户口头反馈疼痛时主动降档），
     # 不得更乐观：防止模型谎报/漏写 readiness 绕过 yellow/red 强度上限。
-    context_level = str((context.get("readiness") or {}).get("level") or "").lower()
     if (
         context_level in READINESS_RANK
         and readiness in READINESS_RANK
@@ -172,14 +203,13 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         errors.append("red_decision_requires_recovery")
     if readiness == "red" and session_type not in RECOVERY_SESSIONS:
         errors.append("red_readiness_allows_recovery_only")
-    if readiness == "yellow" and session_type in QUALITY_TYPES | LONG_TYPES:
+    if not keeping_plan and readiness == "yellow" and session_type in QUALITY_TYPES | LONG_TYPES:
         errors.append("yellow_readiness_disallows_quality_or_long_session")
     intensity = str(session.get("intensity") or "").lower()
     if readiness == "red" and intensity and intensity not in {"low", "recovery", "easy", "rest"}:
         errors.append("red_readiness_disallows_hard_intensity")
-    if readiness == "yellow" and intensity in HARD_INTENSITIES:
+    if not keeping_plan and readiness == "yellow" and intensity in HARD_INTENSITIES:
         errors.append("yellow_readiness_disallows_hard_intensity")
-    context_readiness = context.get("readiness") or {}
     has_alternative_evidence = (
         context_readiness.get("quality_allowed") is True
         and context_readiness.get("quality_evidence") == "training_load_and_self_report"
@@ -190,6 +220,7 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         and isinstance(confidence, (int, float))
         and float(confidence) < 0.65
         and not has_alternative_evidence
+        and not keeping_plan
     ):
         errors.append("quality_or_long_session_requires_higher_confidence")
     if session_type in QUALITY_TYPES | LONG_TYPES and (
@@ -227,8 +258,9 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
         )
         return result
     if (
-        context_level == "green"
-        and context.get("readiness", {}).get("quality_allowed") is False
+        not keeping_plan
+        and context_level == "green"
+        and context_readiness.get("quality_allowed") is False
         and session_type in QUALITY_TYPES | LONG_TYPES
     ):
         errors.append("quality_not_cleared")
@@ -240,8 +272,8 @@ def validate(prescription: dict[str, Any], context: dict[str, Any] | None = None
     ):
         if window["end"] != context["coverage"]["as_of"]:
             errors.append("stale_evidence_window")
-    if easy_dose_exceeded(
-        session, "yellow" if context.get("readiness", {}).get("quality_allowed") is False else readiness
+    if not keeping_plan and easy_dose_exceeded(
+        session, "yellow" if context_readiness.get("quality_allowed") is False else readiness
     ):
         errors.append("easy_dose_exceeded")
     if errors:

@@ -16,7 +16,7 @@ from adaptive import reconcile, adjust, versions
 from training_insights import abilities, race_outlook
 from coros_sync import sync
 from archive_snapshot import read_archive, resolve_archive_dir
-from validate_prescription import easy_dose_exceeded, validate as validate_prescription
+from validate_prescription import easy_dose_exceeded, session_from_plan, validate as validate_prescription
 from evaluate_context import build_evaluation
 
 
@@ -34,7 +34,7 @@ def daily(plan, context, review):
         and ready["easy_plan_allowed"]
         and not easy_dose_exceeded(session, "yellow")
     )
-    restricted = not ready["quality_allowed"] and not keep_easy
+    restricted = not (ready["quality_allowed"] or keep_easy or ready["existing_plan_allowed"])
     reasons = [f["detail"] for f in context["risk_flags"] if f.get("detail")]
     if not session or medical or done or ready["level"] == "red" or session["session_type"] == "rest":
         candidate = {"type": "rest", "intensity": "rest"}
@@ -51,13 +51,7 @@ def daily(plan, context, review):
         if session["session_type"] == "race" or context["restart"]["injury"]:
             candidate = {"type": "rest", "intensity": "rest"}
     else:
-        candidate = {
-            "type": session["session_type"],
-            "intensity": session["intensity"],
-            "duration_min": session["duration_min"],
-            "distance_km": session["distance_km"],
-            "purpose": session["description"],
-        }
+        candidate = session_from_plan(session)
     window = context["baselines"]["by_days"]["7"]
     rx = {
         "schema_version": "2.0",
@@ -84,7 +78,7 @@ def daily(plan, context, review):
         "feedback_questions": evaluation["next_action"]["feedback_questions"],
         "next_checkpoint": "完成后核对实跑，次日重新晨检",
     }
-    checked = validate_prescription(rx, context)
+    checked = validate_prescription(rx, context, planned_day=session)
     return {
         "date": date,
         "readiness": ready,

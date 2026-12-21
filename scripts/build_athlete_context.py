@@ -522,9 +522,17 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     total_distance = weekly["total_distance_km"]
     longest = weekly["longest_run_km"]
     restart = restart_status([r for r in activities if is_run(r)], anchor, subjective)
-    if restart["stage"] != "resume" or restart["confirm_gap"]:
+    if restart["stage"] != "resume":
         risk_flags.append(
-            {"code": "training_gap", "severity": "medium", "detail": "核实停训或漏同步，暂缓质量课。"}
+            {"code": "training_gap", "severity": "medium", "detail": "已确认停训，按重启阶段安排。"}
+        )
+    elif restart["confirm_gap"]:
+        risk_flags.append(
+            {
+                "code": "training_gap",
+                "severity": "medium",
+                "detail": "活动记录有空档，补记漏同步活动或确认实际停训情况。",
+            }
         )
 
     def within_48h(r):
@@ -560,11 +568,19 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
         risk_flags.append(
             {"code": "stress_high", "severity": "medium", "detail": "当日压力被标为高或显著高于个人基线。"}
         )
+    if subjective.get("feels_normal") is False or (as_float(subjective.get("pain_score")) or 0) > 0:
+        risk_flags.append(
+            {
+                "code": "subjective_discomfort",
+                "severity": "medium",
+                "detail": "体感或疼痛有变化，先复核原课。",
+            }
+        )
     if subjective.get("persistent_pain"):
         risk_flags.append(
             {"code": "persistent_pain", "severity": "medium", "detail": "同一部位持续疼痛，先核实情况。"}
         )
-    if total_distance and longest >= 12 and longest / total_distance > 0.35:
+    if fresh["activities"] and total_distance and longest >= 12 and longest / total_distance > 0.35:
         risk_flags.append(
             {"code": "long_run_share", "severity": "medium", "detail": "最长跑占活动窗口总跑量比例偏高。"}
         )
@@ -607,10 +623,24 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
         for flag in gating_flags
     )
     easy_plan_allowed = readiness == "green" or (readiness == "yellow" and data_only_warning)
-    if readiness == "green" and not quality_allowed:
-        if not weekly["activity_count"]:
-            detail = "缺少近期跑步记录，暂缓质量课或长距离。"
-        elif recovery_percent is not None and recovery_percent < 90:
+    existing_plan_allowed = (
+        not quality_allowed
+        and data_only_warning
+        and restart["stage"] == "resume"
+        and (recovery_percent is None or recovery_percent >= 90)
+        and subjective.get("feels_normal") is not False
+        and not (as_float(subjective.get("pain_score")) or 0)
+    )
+    if existing_plan_allowed:
+        risk_flags.append(
+            {
+                "code": "plan_unchanged_with_missing_data",
+                "severity": "low",
+                "detail": "可保留已排定课表。训练前按实际体感复核，缺失记录只影响判断置信度。",
+            }
+        )
+    elif readiness == "green" and not quality_allowed:
+        if recovery_percent is not None and recovery_percent < 90:
             detail = "恢复度未达质量课门槛，原定普通轻松跑可保留。"
         else:
             detail = "质量课依据不足，优先核对近期负荷和今天的体感、疼痛情况。"
@@ -668,8 +698,11 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
             "quality_allowed": quality_allowed,
             "quality_evidence": quality_evidence if quality_allowed else None,
             "easy_plan_allowed": easy_plan_allowed,
+            "existing_plan_allowed": existing_plan_allowed,
             "action": "rest_or_recovery"
             if readiness == "red"
+            else "keep_existing_plan"
+            if existing_plan_allowed
             else "downshift"
             if not quality_allowed
             else "as_planned",

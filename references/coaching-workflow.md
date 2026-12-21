@@ -11,12 +11,12 @@
 
 ## 2. 跑后与每周对账
 
-- daily 输入 bundle，可附 plan，默认读取已保存的本地课表。返回 action 是校验后的当日上限，checked 包含校验结果。若当天已有训练记录，转入对账，不追加训练。缺数据时可保留原定普通轻松跑。仅用户明确反馈体感如常且无疼痛时，传入 `bundle.subjective.feels_normal: true`，供近期负荷充足但被动指标缺失的场景复核质量课。
+- daily 输入 bundle，可附 plan，默认读取已保存的本地课表。返回 action 是校验后的当日上限，checked 包含校验结果。若当天已有训练记录，转入对账，不追加训练。纯缺测时原定轻松跑、间歇或长距离可照原课保留，体感出现异常时按规则调整。没有活动记录不自动视为漏课。仅用户明确反馈体感如常且无疼痛时，传入 `bundle.subjective.feels_normal: true`，供近期负荷充足但被动指标缺失的场景复核质量课。
 - review 输入 bundle，可附 plan，省略时读取本地计划。use_archive 为 true 时读取 90 天瘦身档案，按活动标识去重，优先使用已记录的当天处方。历史档案不作为今天已同步的凭据。按固定课与自主课分别列出实际距离、时长、强度与完成情况。只有明确知道当日记录完整且已结束，才把日期放进 observed_dates。没有数据是 unknown，确认未跑是 missed。
 - 同日多个活动默认 confirm_match。先问是否同一堂课，确认后用 assignments 将每个活动 ID 映射到计划日期，可处理分段记录或跨午夜。不要展示内部 ID。completed 为核实后完成，short 为少跑，over 为超量，changed 为换课，extra 为额外训练，unverified 为依据不足。执行率分母只包含情况明确的应跑课。优先核对距离、时长、训练目的和主观感受。归档时按来源与活动标识保存，单次复盘需提供 analysis.activity.labelId。
 - adjust 在 review 输入上可加 horizon 为 7 或 14，unavailable 为不可跑日期。伤病或停训信息写 bundle.subjective，可用 break_days、injury_break、pain_days、pain_worsening、pain_affects_gait、pain_score、fatigue_score、rpe。区分没有记录和已确认停训。先展示 revision.changes 的原安排、变化和原因。暂停或降低剂量，不把漏课塞到次日。天气与临时出差只在有明确信息时输入。出现警讯优先停止和专业评估。
 - apply 输入 `{"revision":adjust结果中的revision}`，仅在用户要求调课、valid 为真且无 requires_recheck 时使用。原始长期计划保留。滚动调课只做降量或休息，重排长期阶段、提升跑量或改比赛日须重新 generate 和 save。调课不会改动已完成记录。下次晨检重新审核当日训练。
-- 先比较 context.readiness 与当前日课，再生成单次处方，始终经 validate_prescription 校验。quality_allowed 为 false 时不得安排质量课或长距离。stop_only 为 true 时只输出停止和专业评估。输出后按 data-archive.md 归档。
+- 先比较 context.readiness 与当前日课，再生成单次处方，始终经 validate_prescription 校验。quality_allowed 为 false 时不得新增或加码质量课或长距离。已有计划只有经 daily 精确匹配原课并通过校验才可保留。stop_only 为 true 时只输出停止和专业评估。输出后按 data-archive.md 归档。
 
 ## 3. 训练效果、比赛目标和策略
 

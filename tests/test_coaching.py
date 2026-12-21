@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_athlete_context import build_context
 from build_training_plan import build_plan, generate
 from validate_plan import validate
-from validate_prescription import validate as check
+from validate_prescription import session_from_plan, validate as check
 from evaluate_context import build_evaluation
 from garmin_to_bundle import build_bundle
 from coros_sync import sync
@@ -276,7 +276,7 @@ class Plans(unittest.TestCase):
         self.assertIn("recovery", invalid["coverage"]["missing"])
         self.assertEqual(invalid["readiness"]["level"], "green")
 
-    def test_partial_coverage_quality_requires_recent_load_and_explicit_feedback(self):
+    def test_partial_coverage_keeps_planned_workout_and_actual_risk_can_override(self):
         day = "2026-12-29"
         data = {
             "bundle": bundle(
@@ -287,7 +287,10 @@ class Plans(unittest.TestCase):
             ),
             "plan": plan(),
         }
-        self.assertEqual(run("daily", data)["action"]["type"], "easy_run")
+        result = run("daily", data)
+        self.assertEqual(result["action"], session_from_plan(data["plan"]["weeks"][0]["days"][1]))
+        self.assertTrue(result["readiness"]["existing_plan_allowed"])
+        self.assertFalse(result["readiness"]["quality_allowed"])
         data["bundle"]["subjective"] = {"feels_normal": True}
         result = run("daily", data)
         self.assertLess(result["coverage"]["score"], 0.65)
@@ -297,6 +300,55 @@ class Plans(unittest.TestCase):
         self.assertEqual(run("daily", data)["action"]["type"], "easy_run")
         data["bundle"]["subjective"] = {"feels_normal": True, "pain_affects_gait": True}
         self.assertTrue(run("daily", data)["action"]["stop_only"])
+
+    def test_sync_gap_preserves_workout_and_blocks_dose_increase(self):
+        day = "2026-12-29"
+        p = plan()
+        scheduled = p["weeks"][0]["days"][1]
+        for readings in (
+            {"activities": [], "activity_status": "failed"},
+            {"activities": [{"date": "2026-12-20", "distance_km": 6}]},
+            {"activities": [{"date": "2026-12-27", "distance_km": 6}], "sleep": [], "sleep_hrv": []},
+        ):
+            with self.subTest(readings=readings):
+                data = bundle(day, recovery={}, **readings)
+                result = run("daily", {"bundle": data, "plan": p})
+                self.assertTrue(result["checked"]["valid"])
+                self.assertEqual(result["action"], session_from_plan(scheduled))
+                self.assertFalse(run("adjust", {"bundle": data, "plan": p})["revision"]["changes"])
+                ctx = build_context(data)
+                rx = result["checked"]["prescription"]
+                self.assertFalse(check(rx, ctx)["valid"])
+                rx["session"]["duration_min"] += 10
+                self.assertFalse(check(rx, ctx, planned_day=scheduled)["valid"])
+
+    def test_missing_data_keeps_long_run_dose(self):
+        p = plan()
+        scheduled = next(day for day in p["weeks"][0]["days"] if day["session_type"] == "long_run")
+        data = bundle(scheduled["date"], activities=[], recovery={})
+        result = run("daily", {"bundle": data, "plan": p})
+        self.assertEqual(result["action"], session_from_plan(scheduled))
+        self.assertFalse(run("adjust", {"bundle": data, "plan": p})["revision"]["changes"])
+
+    def test_unresolved_run_matching_does_not_reduce_future_workouts(self):
+        p = plan()
+        data = bundle(
+            "2026-12-30",
+            activities=[
+                {"date": "2026-12-29", "label_id": "first", "distance_km": 6},
+                {"date": "2026-12-29", "label_id": "second", "distance_km": 6},
+            ],
+            recovery={},
+        )
+        result = run("adjust", {"bundle": data, "plan": p})
+        self.assertEqual(result["review"]["sessions"][-2]["status"], "confirm_match")
+        self.assertEqual(result["revision"]["changes"], [])
+
+    def test_confirmed_break_does_not_use_missing_data_exception(self):
+        data = bundle("2026-12-29", activities=[], recovery={}, subjective={"break_days": 10})
+        report = run("daily", {"bundle": data, "plan": plan()})
+        self.assertFalse(report["readiness"]["existing_plan_allowed"])
+        self.assertEqual(report["action"]["type"], "easy_run")
 
     def test_missing_data_does_not_hide_known_risk(self):
         day = "2026-12-30"

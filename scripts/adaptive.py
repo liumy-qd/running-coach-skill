@@ -140,12 +140,14 @@ def adjust(plan, context, review, horizon=14, unavailable=(), base=None):
     today = day_of(context)
     end = today + timedelta(days=horizon - 1)
     readiness = context["readiness"]
+    keep_schedule = readiness["quality_allowed"] or readiness.get("existing_plan_allowed", False)
     restart = context["restart"]
     stage = restart["stage"]
     scale = {"resume": 1, "repeat_week": 0.8, "previous_phase": 0.7, "base": 0.5}[stage]
     recent = [s for s in review["sessions"] if 0 <= (today - date.fromisoformat(s["date"])).days < 7]
-    excess = sum(max(0, s["delta_km"] or 0) for s in recent)
-    too_much = any(s["status"] in ("over", "extra", "confirm_match") for s in recent)
+    confirmed_overage = [s for s in recent if s["status"] in ("over", "extra")]
+    excess = sum(max(0, s["delta_km"] or 0) for s in confirmed_overage)
+    too_much = bool(confirmed_overage)
     # Rechecking the same evidence must not take another portion off the next workout.
     prior_dates = {d.get("adjusted_on") for w in plan["weeks"] for d in w["days"] if d.get("adjusted_on")}
     if today.isoformat() in prior_dates:
@@ -166,9 +168,8 @@ def adjust(plan, context, review, horizon=14, unavailable=(), base=None):
             editable.append(d)
             if d["session_type"] == "race":
                 if (
-                    readiness["level"] != "green"
+                    not keep_schedule
                     or stage != "resume"
-                    or not readiness["quality_allowed"]
                     or d["date"] in unavailable
                 ):
                     warnings.append("比赛日需重新确认，不自动执行")
@@ -179,11 +180,11 @@ def adjust(plan, context, review, horizon=14, unavailable=(), base=None):
                 continue
             elif stage != "resume":
                 restrict(d, "停训重启，先核实状态", min(scale, 0.8))
-            elif day == today and not readiness["quality_allowed"]:
+            elif day == today and not keep_schedule:
                 if d["session_type"] != "easy_run" or not readiness.get("easy_plan_allowed"):
                     restrict(d, "晨检限制", 0.7)
             elif too_much and (d["is_quality"] or d["session_type"] == "long_run"):
-                restrict(d, "近期超量或记录待核实，保留课位并降低剂量", 0.7)
+                restrict(d, "近期已确认超量，保留课位并降低剂量", 0.7)
                 too_much = False
             elif excess > 0 and not d["is_fixed_slot"] and not d["is_quality"]:
                 km = d["distance_km"]
@@ -219,7 +220,7 @@ def adjust(plan, context, review, horizon=14, unavailable=(), base=None):
         "projected_weeks": projected,
         "warnings": warnings,
         "stage": stage,
-        "requires_recheck": stop or bool(warnings) or restart["confirm_gap"],
+        "requires_recheck": stop or bool(warnings) or (restart["confirm_gap"] and bool(changes)),
     }
     return {**revision, **check_revision(plan, revision, done)}
 
