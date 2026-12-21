@@ -59,7 +59,8 @@ class TestBuildPlan(unittest.TestCase):
     def test_taper_relative_to_achieved_peak(self):
         targets = [w["target_km"] for w in self.plan["weeks"]]
         peak = max(targets)
-        last_two = targets[-2:]
+        last_two = targets[-3:-1]  # 比赛周不计入常规 taper
+        self.assertLessEqual(targets[-1],peak*.30)
         for t in last_two:
             self.assertLessEqual(t / peak, 0.70 + 1e-9)
             self.assertGreaterEqual(t / peak, 0.55 - 1e-9)

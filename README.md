@@ -13,6 +13,16 @@ An Agent Skill for runners with a COROS or Garmin watch, following the open [age
 Use $running-coach to analyze my recent COROS running data and give today's training recommendation.
 ```
 
+## 训练计划与复盘
+
+支持 5K、10K、半马和全马排课，能对照实跑生成 7 或 14 天调课建议，比较两个 28 天窗口的能力变化，并试算比赛分段。详见 [使用流程](references/coaching-workflow.md)。本地保存及高驰日历写入相互独立，日历先预览再确认。
+
+```bash
+python3 scripts/coach.py generate --input examples/coaching.json
+python3 scripts/coach.py insights --input examples/coaching.json
+python3 scripts/coach.py race --input examples/coaching.json
+```
+
 ## Why This Skill
 
 Most running dashboards show data. This skill turns watch data (COROS or Garmin) into an agent-friendly coaching workflow:

@@ -9,6 +9,7 @@
     python3 scripts/validate_plan.py --input plan.json
     python3 scripts/build_training_plan.py --input spec.json | python3 scripts/validate_plan.py
 """
+
 from __future__ import annotations
 
 import argparse
@@ -20,17 +21,17 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-# metrics.md「计划级阈值」
-WEEKLY_INCREASE_MAX = 0.10
-STEPBACK_DROP_MIN, STEPBACK_DROP_MAX = 0.15, 0.30
-TAPER_MIN, TAPER_MAX = 0.55, 0.70
-QUALITY_GAP_DAYS = 1
-QUALITY_PER_WEEK_MAX = 3
-LONG_SHARE_MAX = 0.35
-LONG_RUN_MIN_WEEKS_BEFORE_RACE = {"full": 4, "half": 3}
-
-_RECOVERY_TYPES = {"rest", "recovery"}
-_QUALITY_TYPES = {"interval", "threshold", "tempo", "race_pace", "race"}
+from plan_rules import (
+    DISTANCE,
+    QUALITY,
+    LONG_LEAD,
+    MAX_LONG_SHARE,
+    MAX_GROWTH,
+    MAX_QUALITY_SHARE,
+    TITLES,
+    totals,
+)
+import math
 
 
 def read_plan(path: str | None) -> dict[str, Any]:
@@ -39,106 +40,120 @@ def read_plan(path: str | None) -> dict[str, Any]:
     return json.loads(sys.stdin.read())
 
 
-def _quality_days(week: dict[str, Any]) -> list[str]:
-    return [d["date"] for d in week.get("days") or []
-            if d.get("is_quality") or d.get("session_type") in _QUALITY_TYPES]
+def validate(plan):
+    errors = []
+    warnings = []
+    try:
+        inspect(plan, errors, warnings)
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError, IndexError):
+        errors.append("计划字段缺失或格式错误")
+    return {"schema_version": "2.0", "valid": not errors, "errors": errors, "warnings": warnings}
 
 
-def _long_days(week: dict[str, Any]) -> list[dict[str, Any]]:
-    return [d for d in week.get("days") or [] if d.get("session_type") == "long_run"]
-
-
-def validate(plan: dict[str, Any]) -> dict[str, Any]:
-    errors: list[str] = []
-    warnings: list[str] = []
-    weeks = plan.get("weeks") or []
-    if not weeks:
-        return {"schema_version": "2.0", "valid": False, "errors": ["weeks 为空"], "warnings": []}
-    race_date = date.fromisoformat(plan["race_date"])
-
-    # 1) 周量增幅：逐个递增周 ≤ +10%；减量周落在 -15%~-30%（相对前一周）
-    prev_km: float | None = None
-    consecutive_build = 0
-    for i, week in enumerate(weeks):
-        km = float(week.get("target_km") or 0)
-        phase = week.get("phase")
-        if prev_km is not None and prev_km > 0:
-            change = (km - prev_km) / prev_km
-            if phase in ("taper", "race_week"):
-                if not (TAPER_MIN <= km / max(1.0, _peak_so_far(weeks[:i])) <= TAPER_MAX) and phase == "taper":
-                    warnings.append(
-                        f"W{i + 1} taper 量为峰值周 {_peak_so_far(weeks[:i])}km 的 "
-                        f"{km / max(1.0, _peak_so_far(weeks[:i])):.0%}，参考区间 {TAPER_MIN:.0%}-{TAPER_MAX:.0%}")
-                consecutive_build = 0
-            elif change > WEEKLY_INCREASE_MAX + 1e-9:
-                errors.append(
-                    f"W{i + 1} 周量增幅 {change:+.0%}，超过上限 +{WEEKLY_INCREASE_MAX:.0%}（{prev_km} → {km}km）")
-                consecutive_build += 1
-            elif change < 0:
-                if not (-STEPBACK_DROP_MAX <= change <= -STEPBACK_DROP_MIN) and phase == "build":
-                    warnings.append(
-                        f"W{i + 1} 降量 {change:+.0%}，不在减量周参考区间 -{STEPBACK_DROP_MIN:.0%}~-{STEPBACK_DROP_MAX:.0%}")
-                consecutive_build = 0
+def inspect(plan, errors, warnings):
+    weeks = plan["weeks"]
+    if not 4 <= len(weeks) <= 52:
+        errors.append("计划应覆盖 4 到 52 周")
+        return
+    race = date.fromisoformat(plan["race_date"])
+    kind = plan["race_type"]
+    if kind not in DISTANCE:
+        errors.append("不支持的比赛项目")
+        return
+    first = race - timedelta(days=race.weekday(), weeks=len(weeks) - 1)
+    previous = plan.get("start_week_km")
+    build = 0
+    peak = 0
+    quality = []
+    longs = []
+    races = []
+    for i, w in enumerate(weeks):
+        label = f"W{i + 1}"
+        start = first + timedelta(weeks=i)
+        left = len(weeks) - 1 - i
+        days = w["days"]
+        allowed_phases = (
+            {"race_week"} if left == 0 else {"taper"} if left <= 2 else {"base", "peak", "build"}
+        )
+        if w.get("phase") not in allowed_phases:
+            errors.append(label + " 阶段与比赛日不符")
+        if w["week_start"] != start.isoformat() or len(days) != 7:
+            errors.append(label + " 周起始日期或天数不符")
+        target = w["target_km"]
+        if not math.isfinite(target) or target < 0 or (left and not target):
+            errors.append(label + " 目标跑量无效")
+        if left > 2:
+            peak = max(peak, target)
+            if previous and target > previous * (1 + MAX_GROWTH) + 1e-8:
+                errors.append(label + " 周量增幅过大")
+            if previous and target < previous:
+                if not 0.70 - 1e-8 <= target / previous <= 0.85 + 1e-8:
+                    errors.append(label + " 减量周幅度异常")
+                build = 0
             else:
-                consecutive_build += 1
-        if consecutive_build > 3:
-            errors.append(f"W1-W{i + 1} 连续递增超过 3 周没有减量周")
-            consecutive_build = 0
-        prev_km = km
-
-    # 2) 质量课：每周数量上限 + 相邻间隔 ≥1 天
-    for i, week in enumerate(weeks):
-        qdays = sorted(_quality_days(week))
-        if len(qdays) > QUALITY_PER_WEEK_MAX:
-            errors.append(f"W{i + 1} 有 {len(qdays)} 个质量课，上限 {QUALITY_PER_WEEK_MAX}")
-        for a, b in zip(qdays, qdays[1:]):
-            gap = (date.fromisoformat(b) - date.fromisoformat(a)).days
-            if gap <= QUALITY_GAP_DAYS:
-                errors.append(f"W{i + 1} 质量课间隔只有 {gap} 天（{a} → {b}），至少隔 1 天")
-
-    # 3) 长距离：占比 ≤35%；最长跑距比赛 ≥3/4 周
-    race_type = plan.get("race_type") or "full"
-    need_weeks = LONG_RUN_MIN_WEEKS_BEFORE_RACE.get(race_type, 3)
-    longest: tuple[int, float] | None = None
-    for i, week in enumerate(weeks):
-        week_km = float(week.get("target_km") or 0)
-        for d in _long_days(week):
-            km = float(d.get("distance_km") or 0)
-            if week_km > 0 and km / week_km > LONG_SHARE_MAX + 1e-9:
-                errors.append(
-                    f"W{i + 1} 长距离 {km}km 占周量 {km / week_km:.0%}，超过 {LONG_SHARE_MAX:.0%}")
-            if longest is None or km > longest[1]:
-                longest = (i, km)
-    if longest and longest[1] >= 20:
-        longest_week_start = date.fromisoformat(weeks[longest[0]]["week_start"])
-        weeks_before = (race_week_start_of(race_date) - longest_week_start).days // 7
-        if weeks_before < need_weeks - 1:
-            errors.append(
-                f"最长跑（{longest[1]}km，W{longest[0] + 1}）距比赛仅 {weeks_before} 周，"
-                f"{race_type} 需 ≥{need_weeks} 周")
-
-    # 4) 比赛日在计划里且标记为 race
-    race_in_plan = any(
-        d.get("session_type") == "race" and d.get("date") == race_date.isoformat()
-        for week in weeks for d in week.get("days") or []
-    )
-    if not race_in_plan:
-        errors.append(f"计划里没有 {race_date.isoformat()} 的 race 课（比赛日必须在计划内）")
-
-    return {
-        "schema_version": "2.0",
-        "valid": not errors,
-        "errors": errors,
-        "warnings": warnings,
-    }
-
-
-def race_week_start_of(race_date: date) -> date:
-    return race_date - timedelta(days=race_date.isoweekday() - 1)
-
-
-def _peak_so_far(weeks: list[dict[str, Any]]) -> float:
-    return max((float(w.get("target_km") or 0) for w in weeks), default=0.0)
+                build += 1
+            if build > 3:
+                errors.append(label + " 连续递增超过三周")
+        elif left and not (0.55 * peak - 0.1 <= target <= 0.70 * peak + 0.01):
+            errors.append(label + " taper 量不符")
+        elif left == 0 and target > peak * 0.30 + 0.01:
+            errors.append(label + " 比赛周训练量过高")
+        previous = target
+        actual = totals(days)
+        if abs(target - actual["training_km"]) > 0.001 or any(
+            k in w and w[k] != v for k, v in actual.items()
+        ):
+            errors.append(label + " 日课与周汇总不符")
+        if actual["quality_count"] > 3:
+            errors.append(label + " 质量课超过上限")
+        training_time = 0
+        for j, d in enumerate(days):
+            day = date.fromisoformat(d["date"])
+            t = d["session_type"]
+            km = d["distance_km"]
+            if day != start + timedelta(days=j) or not math.isfinite(km) or km < 0 or t not in TITLES:
+                errors.append(label + " 日期、距离或课型无效")
+            if (t == "rest") != (km == 0) or (day > race and t != "rest"):
+                errors.append(label + " 休息日或赛后安排有误")
+            if t in QUALITY or d.get("is_quality"):
+                quality.append(day)
+            if bool(d.get("is_quality")) != (t in QUALITY):
+                errors.append(label + " 强度标识不一致")
+            if t == "race":
+                races.append(day)
+                if abs(km - DISTANCE[kind]) > 0.051:
+                    errors.append("race 距离不符")
+                continue
+            mins = d["duration_min"] or 0
+            if (t == "rest") != (mins == 0):
+                errors.append(label + " 时长与课型不符")
+            if t in QUALITY and (
+                d.get("intensity") not in ("high", "hard", "threshold", "race_pace", "tempo", "interval")
+                or not 1 <= d.get("repeats", 0) <= 20
+            ):
+                errors.append(label + " 质量课缺少强度或组数")
+            hard = d.get("hard_min", 0)
+            if not (math.isfinite(mins) and 0 <= hard <= mins and (hard > 0) == (t in QUALITY)):
+                errors.append(label + " 质量分钟数无效")
+            if t not in QUALITY and d.get("intensity") not in ("rest", "low", "easy", "recovery"):
+                errors.append(label + " 轻松课强度不符")
+            training_time += mins
+            if t == "long_run":
+                longs.append((km, day))
+                if km > target * MAX_LONG_SHARE + 1e-8:
+                    errors.append(label + " 长距离占比超限")
+        if actual["hard_min"] > training_time * MAX_QUALITY_SHARE + 1e-8:
+            errors.append(label + " 高强度时长超限")
+    quality.sort()
+    for a, b in zip(quality, quality[1:]):
+        if (b - a).days < 2:
+            errors.append(f"质量课间隔不足 {a} 到 {b}")
+    if races != [race]:
+        errors.append("race 日期或次数不符")
+    if longs:
+        distance, day = max(longs)
+        if distance >= 20 and (race - day).days < 7 * LONG_LEAD[kind]:
+            errors.append("最长跑距比赛过近")
 
 
 def main() -> int:

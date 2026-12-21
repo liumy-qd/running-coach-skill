@@ -137,6 +137,7 @@ class V2SkillTests(unittest.TestCase):
         bundle = json.loads(json.dumps(self.bundle))
         for field in ("sleep", "sleep_hrv"):
             bundle.pop(field, None)
+        bundle["recovery"]["recovery_percent"] = 95
         context = build_context(bundle)
         self.assertEqual(context["readiness"]["level"], "green")
         self.assertEqual(context["coverage"]["level"], "medium")

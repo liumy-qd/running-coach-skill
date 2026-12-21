@@ -97,11 +97,21 @@ def tool_archive_snapshot(args: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"未知 archive action：{action}（支持 write/show/stats）")
 
 
+def training_workflow(args):
+    # Network writes are deliberately confined to the explicit CLI confirmation flow.
+    if args.get("action")=="sync":
+        raise ValueError("高驰同步请用 coach.py sync 预览并单独确认")
+    return load_sibling("coach").run(args["action"],args.get("data",{}))
+
+
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "build_athlete_context": tool_build_athlete_context,
     "evaluate_context": tool_evaluate_context,
     "validate_prescription": tool_validate_prescription,
     "archive_snapshot": tool_archive_snapshot,
+    "generate_training_plan": lambda args:load_sibling("build_training_plan").generate(args["spec"]),
+    "validate_training_plan": lambda args:load_sibling("validate_plan").validate(args["plan"]),
+    "training_workflow":training_workflow,
 }
 
 
@@ -113,7 +123,10 @@ def dispatch(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     try:
         return handler(arguments or {})
     except Exception as exc:  # noqa: BLE001 - MCP 工具错误需返回给客户端而非中断 server
-        return {"error": f"{type(exc).__name__}: {exc}", "tool": name}
+        message=str(exc)
+        if load_sibling("archive_snapshot").scan_violations(message):
+            message="输入包含敏感信息"
+        return {"error": f"{type(exc).__name__}: {message}", "tool": name}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +174,12 @@ def selfcheck() -> int:
         })
     results["archive_snapshot"] = ("ok" if archived.get("archived") and stats.get("records")
                                    and not refused.get("archived") else "fail")
+    generated=dispatch("generate_training_plan",{"spec":{"race_date":"2027-03-21","race_type":"5k"}})
+    results["generate_training_plan"]="ok" if generated.get("valid") else "fail"
+    checked=dispatch("validate_training_plan",{"plan":generated.get("plan")})
+    results["validate_training_plan"]="ok" if checked.get("valid") else "fail"
+    insights=dispatch("training_workflow",{"action":"insights","data":{"bundle":bundle}})
+    results["training_workflow"]="ok" if "weekly_tolerance" in insights else "fail"
     print(json.dumps({"status": "ok" if all(v == "ok" for v in results.values()) else "fail",
                       "tools": results}, ensure_ascii=False))
     return 0 if all(v == "ok" for v in results.values()) else 1
@@ -172,7 +191,10 @@ def selfcheck() -> int:
 
 def run_server() -> int:
     try:
-        from mcp.server.fastmcp import FastMCP
+        try:
+            from mcp.server.mcpserver import MCPServer as FastMCP
+        except ImportError:
+            from mcp.server.fastmcp import FastMCP
     except ImportError:
         print("MCP 管道需要官方 SDK：pip install mcp（调度与自检不需要）", file=sys.stderr)
         return 4
@@ -205,6 +227,21 @@ def run_server() -> int:
             "analysis": analysis, "record_type": record_type, "date": date, "notes": notes,
             "days": days, "archive_dir": archive_dir,
         })
+
+    @mcp.tool()
+    def generate_training_plan(spec: dict) -> dict:
+        """生成并验证跑步周期计划。spec 包含 race_date、race_type、start_week_km、fixed_slots 等。"""
+        return dispatch("generate_training_plan",{"spec":spec})
+
+    @mcp.tool()
+    def validate_training_plan(plan: dict) -> dict:
+        """验证逐日课、训练量、比赛、强度和跨周间隔。"""
+        return dispatch("validate_training_plan",{"plan":plan})
+
+    @mcp.tool()
+    def training_workflow(action: str, data: dict) -> dict:
+        """daily 晨检、review 对账、adjust 调课预览、insights 趋势、race 比赛试算，参数含 bundle 和 plan 或 spec。save/load/apply/undo 操作本地计划。"""
+        return dispatch("training_workflow",{"action":action,"data":data})
 
     mcp.run()
     return 0

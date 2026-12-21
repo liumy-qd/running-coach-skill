@@ -219,15 +219,25 @@ def norm_activities(raw: dict[str, Any]) -> list[dict[str, Any]]:
         if not day and ident is None:
             continue
         entry: dict[str, Any] = {"label_id": str(ident) if ident is not None else None, "date": day}
+        if row.get("startTimeLocal"):
+            entry["startTimeLocal"]=row["startTimeLocal"]
+        if as_float(row.get("elapsedDuration")) is not None:
+            entry["elapsed_sec"]=as_float(row["elapsedDuration"])
+        for field in ("session_type","work_pace_sec_km","rpe","drift_bpm","session_id","is_quality"):
+            if row.get(field) is not None:
+                entry[field]=row[field]
         kind = row.get("activityType")
         if isinstance(kind, dict):
             entry["sport_type"] = kind.get("typeKey")
         elif isinstance(kind, str):
             entry["sport_type"] = kind
-        distance = as_float(pick(row, "distance", "distanceKm"))
-        if distance is not None:
-            # garminconnect 的 distance 为米；小于 100 的带小数值按已是公里处理
-            entry["distance_km"] = round(distance / 1000.0, 2) if distance >= 100 else round(distance, 2)
+        # Units come from the field, never the size of the number.
+        distance = as_float(pick(row, "distanceKm", "distance_km"))
+        if distance is None:
+            meters = as_float(row.get("distance"))
+            distance = meters / 1000 if meters is not None else None
+        if distance is not None and distance >= 0:
+            entry["distance_km"] = round(distance, 3)
         duration = as_float(pick(row, "duration", "elapsedDuration", "movingDuration"))
         if duration is not None:
             entry["duration_min"] = round(duration / 60.0, 1)
@@ -265,6 +275,14 @@ def build_bundle(raw: dict[str, Any]) -> dict[str, Any]:
         "timezone": raw.get("timezone") or "Asia/Shanghai",
         "sources": [{"name": "garmin", "retrieved_at": raw.get("as_of"), "status": "ok"}],
     }
+    statuses = raw.get("endpoint_status") or {}
+    if statuses:
+        bundle["endpoint_status"] = statuses
+        if any(v in ("failed", "unsupported") for v in statuses.values()):
+            bundle["sources"][0]["status"] = "partial"
+        for key, value in statuses.items():
+            if key.startswith("get_activities_by_date:"):
+                bundle["activity_status"] = value
     sleep = norm_sleep(raw)
     hrv = norm_hrv(raw)
     resting = norm_resting_hr(raw)
@@ -328,16 +346,23 @@ def fetch_raw(days: int, token_dir: Path) -> dict[str, Any]:
     try:
         garth.resume(str(token_dir))
         garmin = Garmin(garth=garth)
-    except Exception as exc:  # noqa: BLE001 - garth 异常类型不定
-        raise SystemExit(f"未登录或 token 失效（{exc}）；先运行 --login 完成佳明登录")
+    except Exception:  # noqa: BLE001 - garth 异常类型不定
+        raise SystemExit("佳明会话不可用，请检查本地登录状态或运行 --login")
+
+    endpoints = {}
 
     def call(name: str, *args: Any) -> Any:
         method: Callable[..., Any] | None = getattr(garmin, name, None)
+        key = name + (":" + str(args[0]) if args else "")
         if method is None:
+            endpoints[key] = "unsupported"
             return None
         try:
-            return method(*args)
-        except Exception:  # noqa: BLE001 - 单端点失败不阻塞整体
+            result = method(*args)
+            endpoints[key] = "empty" if result in (None, [], {}) else "ok"
+            return result
+        except Exception:
+            endpoints[key] = "failed"
             return None
 
     today = date.today()
@@ -354,6 +379,7 @@ def fetch_raw(days: int, token_dir: Path) -> dict[str, Any]:
         "activities": call("get_activities_by_date",
                            (today - timedelta(days=days - 1)).isoformat(), today.isoformat()) or [],
     }
+    raw["endpoint_status"] = endpoints
     return {key: value for key, value in raw.items() if value not in (None, [])}
 
 

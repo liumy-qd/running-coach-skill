@@ -4,13 +4,13 @@
 
 ## 位置与格式
 
-- 默认目录：`~/.running-coach/archive/`。可用 `--archive-dir` 或环境变量 `RUNNING_COACH_ARCHIVE` 覆盖（例如指向 `~/KnowledgeBase/raw/running-coach/`）。
+- 默认目录：`~/.running-coach/archive/`。可用 `--archive-dir` 或环境变量 `RUNNING_COACH_ARCHIVE` 覆盖。
 - 档案**必须位于仓库外**；本仓库是公开的，健康数据绝不能进版本库（`.gitignore` 中的 `archive/` 只是防御性兜底）。
 - 格式：按月一个 JSONL 文件（`2026-10.jsonl`），每行一条记录。
 
 ## 记录内容（瘦身指标）
 
-每条记录按 `(date, record_type)` 唯一，重复检查同一天是 upsert 更新（`revision` 递增），不是堆积：
+每日记录按 `(date, record_type)` 唯一，指定活动的复盘额外按来源和活动标识区分，重复检查同一天是 upsert 更新（`revision` 递增），不是堆积：
 
 - `health`：睡眠时长/分数、HRV 值/基线、静息心率、压力均值、负荷比。
 - `recovery`：恢复百分比与等级。
@@ -25,6 +25,7 @@
 `archive_snapshot.py` 写入前扫描整条记录，命中即报错退出、不落盘：
 
 - 字段名包含 token/secret/oauth/password/authorization、坐标（latitude/longitude/position/gps）、经期相关字样。
+- 备注等字符串中出现 URL、常见凭证赋值、坐标或经期信息时拒绝写入。扫描不替代输入最小化。
 - 长度超过 500 的纯数值数组（逐秒原始数据启发式）。
 - 瘦身层本身只保留白名单字段，未知字段直接丢弃。
 

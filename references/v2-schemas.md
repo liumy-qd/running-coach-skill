@@ -65,7 +65,7 @@
   "schema_version": "2.0",
   "race_date": "yyyy-MM-dd",
   "race_name": "...",
-  "race_type": "full|half",
+  "race_type": "5k|10k|half|full",
   "target": {"time_sec": null, "note": "..."},
   "weeks": [
     {
@@ -93,4 +93,4 @@
 }
 ```
 
-字段约定：`phase` 由距比赛周数决定；`is_fixed_slot` 标记运动员自报的固定课（计划围绕它排，不取消）；`days` 近两周必须逐日给出，远期周可只给 `target_km` + `quality_count` 轮廓（`days` 为空数组）。计划级安全阈值见 `metrics.md`「计划级阈值」。
+以上为字段节选。可执行计划须每周包含七天，target_km 为训练里程，training_km 由逐日课反算，race_km 单列，total_km 为合计。比赛周标 race_week。质量课 hard_min 为实际工作段分钟数。is_fixed_slot 标识固定课位。展示可省略远期逐日内容，校验和同步须保留。计划级安全阈值见 `metrics.md`「计划级阈值」。

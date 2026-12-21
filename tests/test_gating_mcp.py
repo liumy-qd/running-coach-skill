@@ -52,7 +52,7 @@ class TestDispatch(unittest.TestCase):
     def test_all_tools_registered(self):
         self.assertEqual(sorted(gating.TOOL_HANDLERS),
                          ["archive_snapshot", "build_athlete_context",
-                          "evaluate_context", "validate_prescription"])
+                          "evaluate_context", "generate_training_plan", "training_workflow", "validate_prescription", "validate_training_plan"])
 
     def test_unknown_tool_returns_error_not_raise(self):
         result = gating.dispatch("nope", {})

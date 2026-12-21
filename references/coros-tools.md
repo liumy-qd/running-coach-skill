@@ -8,7 +8,7 @@
 
 ```bash
 coros-mcp list-tools --refresh
-coros-mcp call-tool --tool queryRecoveryStatus --arguments-json '{}'
+coros-mcp call-tool --tool queryEvoLab --arguments-json '{"section":"recovery"}'
 coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 ```
 
@@ -22,19 +22,19 @@ coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 ## 日常健康
 
 - `queryDailyHealthData(days)`：每日步数、热量、运动分钟、平均压力和睡眠摘要。
-- `querySleepData(startDate, endDate, days)`：睡眠分数、主睡眠时长、睡眠窗口、深睡/浅睡/REM/清醒比例、清醒时长与次数、小睡。睡眠按醒来日期归属。
-- `queryAvgHeartRate(startDate, endDate, days)`：每日平均心率。
-- `queryRestingHeartRate(days)`：每日静息心率。
+- `querySleepOverview(startDate, endDate, days)`：睡眠分数、主睡眠时长、睡眠窗口、深睡/浅睡/REM/清醒比例、清醒时长与次数、小睡。睡眠按醒来日期归属。
+- `queryDailyHealthData(metrics="heartRate")`：每日平均心率。
+- `queryDailyHealthData(days)`：每日静息心率。
 - `querySleepHrv(startDate, endDate, days)`：官方睡眠 HRV 评估、基线、正常范围和原始点；不要自己从原始点重算官方日均值。
-- `queryStressLevel(days)`：每日平均压力。
+- `queryDailyHealthData(days)`：每日平均压力。
 - `queryHealthCheckTimeSeries(startDate, endDate, days)`：健康检测的心率、HRV、压力、呼吸率和 SpO2 时序。
 - `queryStressTimeSeries(startDate, endDate, days)`：压力、压力 HRV 和压力心率原始时序。
 
 ## 恢复与体能
 
-- `queryRecoveryStatus()`：当前恢复百分比、恢复等级、预计完全恢复时间。
-- `queryFitnessAssessmentOverview()`：VO2max、跑力、阈值配速、比赛预测。
-- `queryTrainingLoadAssessment(days)`：短期负荷、长期负荷、负荷比和评价。
+- `queryEvoLab(section="recovery")`：当前恢复百分比、恢复等级、预计完全恢复时间。
+- `queryEvoLab(section="overview")`：VO2max、跑力、阈值配速、比赛预测。
+- `queryEvoLab(section="trainingLoad",days=7)`：短期负荷、长期负荷、负荷比和评价。
 - `queryTrainingSchedule(startDate, endDate)`：日期范围内的计划训练。内部 Plan ID 只用于后续工具调用，不展示给用户。
 
 ## 运动记录
@@ -57,7 +57,7 @@ coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 
 ## 活动详情
 
-对重要跑步调用 `getActivityDetail(labelId, sportType)`。可能返回：
+对重要跑步调用 `queryActivitySummary(labelId, sportType)`。可能返回：
 
 - 训练时长
 - 距离
@@ -71,7 +71,7 @@ coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 - 训练负荷
 - 表现评价
 
-只有当用户要求针对配速稳定性、速度、心率等重点做教练式分析时，才调用 `analyzeActivityDetail(labelId, sportType, focus)`。
+设备、装备和天气等补充数据用 `queryActivityDetail(labelId,sportType)`，不得用它替代总览。汇总与圈速交给本地脚本分析。先刷新目录并核对字段；接口不存在不触发重新登录。高驰课表写入见 coaching-workflow.md。
 
 ## 圈速、分段和 FIT
 
@@ -91,7 +91,7 @@ coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 
 实测中以下端点或字段经常缺失，调用时按此预期：
 
-- `queryHealthCheckTimeSeries`：多数账号无数据。空结果不重试超过一次，改用 `querySleepHrv`、`queryStressLevel` 或 `queryStressTimeSeries` 覆盖同样需求。
+- `queryHealthCheckTimeSeries`：多数账号无数据。空结果不重试超过一次，改用 `querySleepHrv`、`queryDailyHealthData` 或 `queryStressTimeSeries` 覆盖同样需求。
 - 左右触地平衡/步态对称：COROS 数据源目前不提供，跑姿分析中明确标注缺失，不要虚构。
 - 日常健康数据密度：心率每日仅 1 个均值，HRV 约每 10 分钟 1 点，压力约每 5 分钟 1 点；做不了日内心率曲线时改用 FIT（仅 race-review）或直接标注密度限制。
 

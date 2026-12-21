@@ -90,6 +90,9 @@ def scan_violations(node: Any, path: str = "$") -> list[str]:
             if FORBIDDEN_KEY_PATTERNS.search(str(key)):
                 violations.append(f"敏感字段: {child}")
             violations.extend(scan_violations(value, child))
+    elif isinstance(node,str) and re.search(
+        r"(?i)https?://|bearer\s+\S+|(?:token|secret|password|authorization|state|latitude|longitude|gps|密码|经纬度)\s*[\"']?\s*[:=：]|(?:月经|经期|排卵)|[-+]?\d{1,2}\.\d{4,}\s*[,，]\s*[-+]?\d{1,3}\.\d{4,}",node):
+        violations.append(f"敏感内容: {path}")
     elif isinstance(node, list):
         if len(node) > MAX_NUMERIC_ARRAY and all(isinstance(v, (int, float)) for v in node):
             violations.append(f"疑似逐秒/原始数值序列: {path}（{len(node)} 个数值）")
@@ -146,6 +149,15 @@ def slim_activities(bundle: dict[str, Any]) -> list[dict[str, Any]]:
             "duration_min": ("duration_min", "durationMin"),
             "avg_pace_sec_km": ("avg_pace_sec_km", "avgPace"),
             "avg_hr": ("avg_hr", "avgHr", "average_hr"),
+            "work_pace_sec_km": ("work_pace_sec_km",),
+            "drift_bpm": ("drift_bpm",),
+            "elapsed_sec": ("elapsed_sec",),
+            "session_type": ("session_type","type"),
+            "is_quality": ("is_quality",),
+            "rpe": ("rpe",),
+            "intensity": ("intensity",),
+            "source_device": ("source_device",),
+            "session_id": ("session_id",),
             "training_load": ("training_load", "trainingLoad", "load"),
         }.items():
             value = pick(row, *keys)
@@ -172,7 +184,9 @@ def slim_prescription(rx: dict[str, Any]) -> dict[str, Any]:
 
 def slim_analysis(analysis: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"tool": analysis.get("tool")}
-    for key in ("summary", "flags", "drift", "stops", "interval_candidates"):
+    for key in ("summary", "flags", "drift", "stops", "interval_candidates","certified_splits",
+                "finish_anomaly","interval_structure","slowdown_episodes","risk_flags","segment_stability",
+                "first_half","second_half"):
         value = analysis.get(key)
         if value is not None:
             out[key] = value
@@ -191,7 +205,7 @@ def build_record(
     bundle = bundle or {}
     context = context or {}
     as_of = context.get("as_of") or bundle.get("as_of") or datetime.now(TZ).isoformat()
-    record_date = date_override or str(as_of)[:10]
+    record_date = date_override or (context.get("coverage") or {}).get("as_of") or str(as_of)[:10]
     now = datetime.now(TZ).isoformat(timespec="seconds")
 
     record: dict[str, Any] = {
@@ -239,6 +253,8 @@ def build_record(
 
     activities = slim_activities(bundle)
     if activities:
+        for activity in activities:
+            activity.setdefault("source_device",bundle.get("source_device") or (sources or ["coros"])[0])
         record["activities"] = activities
 
     fitness = bundle.get("fitness") or context.get("fitness")
@@ -258,6 +274,15 @@ def build_record(
         }
     if prescription:
         record["prescription"] = slim_prescription(prescription)
+    if record_type in ("activity_review","race_review","form_review"):
+        ident=((analysis or {}).get("activity") or {}).get("labelId") or (analysis or {}).get("label_id")
+        if analysis and not ident and len(activities)==1:
+            ident=activities[0].get("label_id")
+        if ident:
+            record["activity_key"]=str(bundle.get("source_device") or (sources or ["coros"])[0])+":"+str(ident)
+    subjective=(context.get("current_state") or {}).get("subjective") or bundle.get("subjective") or {}
+    if subjective:
+        record["feedback"]={k:subjective[k] for k in ("pain_score","fatigue_score","soreness_score","rpe","break_days","injury_break","pain_affects_gait","pain_worsening") if k in subjective}
     if analysis:
         record["analysis"] = slim_analysis(analysis)
     if notes:
@@ -291,7 +316,7 @@ def merge_activities(old: list[Any], new: list[Any]) -> list[Any]:
     by_id: dict[Any, dict[Any, Any]] = {}
     for row in old + new:
         if isinstance(row, dict):
-            key = row.get("label_id") or row.get("date")
+            key = (row.get("source_device","coros"),row.get("label_id") or (row.get("date"),row.get("distance_km"),row.get("duration_min")))
             merged = dict(by_id.get(key) or {})
             merged.update(row)
             by_id[key] = merged
@@ -299,12 +324,17 @@ def merge_activities(old: list[Any], new: list[Any]) -> list[Any]:
 
 
 def upsert(archive_dir: Path, record: dict[str, Any]) -> dict[str, Any]:
+    datetime.strptime(record["date"],"%Y-%m-%d")
+    if scan_violations(record):
+        raise ValueError("档案含敏感内容，已拒绝写入")
     path = month_file(archive_dir, record["date"])
     existing = load_month(path)
     replaced = False
     for index, row in enumerate(existing):
-        if row.get("date") == record["date"] and row.get("record_type") == record["record_type"]:
+        if row.get("date") == record["date"] and row.get("record_type") == record["record_type"] and row.get("activity_key")==record.get("activity_key"):
             merged = dict(row)
+            if row.get("prescription") and record.get("prescription") and row["prescription"]!=record["prescription"]:
+                merged["previous_prescriptions"]=(row.get("previous_prescriptions") or [])+[row["prescription"]]
             merged.update(record)
             merged["revision"] = int(row.get("revision") or 1) + 1
             merged["archived_at"] = row.get("archived_at") or record["archived_at"]
@@ -340,7 +370,7 @@ def read_archive(archive_dir: Path, days: int, record_type: str | None = None, t
     records: list[dict[str, Any]] = []
     for path in sorted(archive_dir.glob("*.jsonl")):
         for row in load_month(path):
-            if str(row.get("date")) >= cutoff and (record_type is None or row.get("record_type") == record_type):
+            if cutoff <= str(row.get("date")) <= anchor.isoformat() and (record_type is None or row.get("record_type") == record_type):
                 records.append(row)
     return records
 

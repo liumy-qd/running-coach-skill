@@ -42,6 +42,9 @@ jobs:
           python3 scripts/garmin_to_bundle.py --input tests/fixtures/garmin_raw.json --output /tmp/garmin-bundle.json
           grep -q '"source_device": "garmin"' /tmp/garmin-bundle.json
           python3 scripts/build_athlete_context.py --input /tmp/garmin-bundle.json | grep -q '"name": "garmin"'
+          python3 scripts/coach.py generate --input examples/coaching.json > /tmp/rc-generated.json
+          python3 scripts/coach.py insights --input examples/coaching.json
+          python3 scripts/coach.py race --input examples/coaching.json
           python3 scripts/gating_mcp.py --selfcheck
 
       - name: Validate skill metadata
@@ -70,6 +73,12 @@ jobs:
               "scripts/validate_prescription.py",
               "scripts/coros_auth_bootstrap.py",
               "scripts/gating_mcp.py",
+              "scripts/coach.py",
+              "scripts/coros_sync.py",
+              "scripts/adaptive.py",
+              "scripts/training_insights.py",
+              "scripts/plan_rules.py",
+              "references/coaching-workflow.md",
               "references/mcp-server.md",
               "references/v2-schemas.md",
           ]:

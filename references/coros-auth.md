@@ -10,7 +10,7 @@
 python3 scripts/coros_auth_bootstrap.py --mode auto
 ```
 
-脚本先验证现有登录；需要重新授权时，根据 macOS、Windows、Linux、WSL、SSH/容器环境选择自动打开浏览器或手动模式。授权成功后再次验证 `queryRecoveryStatus()`，然后继续原数据请求。
+脚本先验证现有登录；需要重新授权时，根据 macOS、Windows、Linux、WSL、SSH/容器环境选择自动打开浏览器或手动模式。授权成功后再次验证 `queryEvoLab(section="recovery")`，然后继续原数据请求。
 
 ## 诊断模式
 
@@ -27,7 +27,7 @@ python3 scripts/coros_auth_bootstrap.py --mode finish-only
 | 码 | 含义 | 下一步 |
 |---|---|---|
 | 0 | 已登录并验证通过 | 继续原任务 |
-| 1 | 授权过期（`auth_required`）或验证失败（`error`） | `--mode auto` 重新授权 |
+| 1 | 授权过期（`auth_required`）或验证失败（`error`） | 仅 auth_required 使用自动授权，其他错误先核实网络和工具目录 |
 | 2 | 参数错误 | 检查命令行参数 |
 | 3 | `manual_required`：无法自动打开浏览器 | 加 `--show-url` 让用户手动完成 |
 | 4 | `missing_cli`：未找到 coros-mcp | 先安装 coros-mcp CLI |
