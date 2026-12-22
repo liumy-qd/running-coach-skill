@@ -94,3 +94,11 @@
 ```
 
 以上为字段节选。可执行计划须每周包含七天，target_km 为训练里程，training_km 由逐日课反算，race_km 单列，total_km 为合计。比赛周标 race_week。质量课 hard_min 为实际工作段分钟数。is_fixed_slot 标识固定课位。展示可省略远期逐日内容，校验和同步须保留。计划级安全阈值见 `metrics.md`「计划级阈值」。
+
+
+## V3 教练视图（兼容 V2 上下文）
+
+- `diagnose` 按问题返回 `evidence[]`（字段、来源、单位、观测时间或窗口、缺失原因及可比性）、`limiter`、`progression` 与下一次核对。`cycle_phase` 是周期，`restart_stage` 是重启，`adaptation_stage` 为基础、恢复或可评估进阶，均不能替代当日 `readiness`。`training.weighted_pace_sec_km` 只统计有正距离和时长的成对样本；`pace_status` 标注 observed、partial、missing 或 incompatible，计时口径混杂时不合并。
+- `goal-history.current` 的 `range_sec` 和 `median_sec` 是同距离实测摘要，并非预测或正式成绩。目标赛事当日、`session_type=race`、`official_race_type` 与目标相同、`official_verified=true` 且提供正的 `official_net_sec` 才能判定 `official.status`；未核实或互相冲突的净成绩为 unknown。不要由移动时间或设备预测填充这三个字段。
+- `focus.items[].events` 只记录操作和日期，`act` 记录已采取行动，`review_on` 为复核日；到期不自动关闭。`suggestions` 是尚未采纳的候选。`goal-history` 与 `focus` 可传 `use_saved: true` 只读本地状态，`persist: true` 才会更新。
+- `adjustment.follow_up` 的 `sessions` 为已到期课次，`remaining` 为尚未到期课次数。执行和次日反馈分别记为 `status` 和 `outcome`；没有次日反馈不能推断有效。确认仅限 `adjust` 返回的原始版本和差异，不能用 `adjustment` 代替 `apply`。

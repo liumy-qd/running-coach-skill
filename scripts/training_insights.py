@@ -80,7 +80,12 @@ def abilities(context, records=()):
 
     def next_score(r):
         day = (date.fromisoformat(r["date"]) + timedelta(days=1)).isoformat()
-        return as_float(history.get(day, {}).get("recovery", {}).get("percent")) if is_quality(r) else None
+        recovery = history.get(day, {}).get("recovery") or {}
+        if origin == "garmin":
+            scale = context["current_state"]["recovery"].get("source")
+            if not scale or recovery.get("source") != scale:
+                return None
+        return as_float(recovery.get("percent")) if is_quality(r) else None
 
     recovery = compare(next_score)
     tolerance = []

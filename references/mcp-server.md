@@ -30,6 +30,19 @@ python3 scripts/gating_mcp.py --selfcheck
 | `training_workflow` | action、data，见 coaching-workflow.md | 对账、调课、能力分析、目标试算和本地版本操作，不写高驰 |
 | `archive_snapshot` | `action: write/show/stats` + 对应字段（同 `archive_snapshot.py` CLI）；show/stats 可传 `today`（YYYY-MM-DD，默认当天），用于回放历史窗口 | 档案写入（写入前脱敏扫描，命中即 `archived: false` + 原因）、查询或基线统计 |
 
+### V3 训练复核
+
+通过现有 `training_workflow` 调用，无需增加连接器。`data` 为对象，分析传 `bundle`，不传账号、授权参数或原始 FIT。
+
+| action | data 补充字段与边界 |
+|---|---|
+| `diagnose` | 可传 `plan` 和 `question`；解释证据与进阶条件，不更改计划 |
+| `goal-history` | `spec` 指定项目、日期、目标用时；无可比成绩不判达标 |
+| `focus` | 无 `event` 时查看关注点；有事件时先预览，只有跑者要求记录才传 `persist: true` |
+| `adjustment` | `revision`、`decision` 和可选 `review` 对照调整后执行，不代表确认写入 |
+
+保存目标历史同样须显式 `persist: true`。`adjust` 预览本地已保存的课表，展示逐课变化后经用户确认才能 `apply`，提交原样 `revision`、`preview_id`、`confirm: true`。不要把 `adjustment` 的分析状态当成 `apply` 授权。`sync` 不在本地工具白名单中。
+
 错误处理：所有工具异常都转为结构化 `{"error": ...}` 返回给客户端，server 不中断。
 
 ## 连接器配置

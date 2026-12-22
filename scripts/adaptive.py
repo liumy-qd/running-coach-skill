@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import date, timedelta
-from pathlib import Path
+from uuid import uuid4
 
-from archive_snapshot import scan_violations
+from coaching_store import home, locked, write_state
 from build_athlete_context import is_quality, is_run, as_float
 from plan_rules import QUALITY, MAX_LONG_SHARE, MAX_QUALITY_SHARE, totals, down
 from validate_plan import validate
@@ -284,50 +282,58 @@ def effective(plan, revisions):
     return out
 
 
-def versions(action, plan=None, revision=None, root=None):
-    """Local only. Save an immutable base and append or undo reductions atomically."""
-    folder = Path(
-        root or os.environ.get("RUNNING_COACH_HOME") or Path.home() / ".running-coach"
-    ).expanduser()
-    path = folder / "active-plan.json"
-    state = json.loads(path.read_text()) if path.exists() else {}
-    if action == "save":
-        result = validate(plan)
-        if not result["valid"]:
-            return result
-        if state.get("base") == plan:
-            return {"valid": True, "unchanged": True}
-        state = {"base": plan, "revisions": [], "previous": state}
-    elif not state:
-        raise ValueError("还没有保存计划")
-    elif action == "load":
-        return {
-            "base": state["base"],
-            "revisions": state["revisions"],
-            "current": effective(state["base"], state["revisions"]),
-        }
-    elif action == "undo":
-        if state["revisions"]:
-            state["revisions"].pop()
-        elif state["previous"]:
-            state = state["previous"]
+def versions(action, plan=None, revision=None, root=None, *, preview_id=None, confirm=False, version=None):
+    """Bind one reviewed preview to one generation of the saved plan, including after undo."""
+    path = home(root) / "active-plan.json"
+    with locked(path) as state:
+        current_version = state.get("version", "legacy")
+        if action == "save":
+            result = validate(plan)
+            if not result["valid"]:
+                return result
+            if state.get("base") == plan:
+                return {"valid": True, "unchanged": True}
+            state.pop("preview", None)
+            state = {"base": plan, "revisions": [], "previous": state}
+        elif not state:
+            raise ValueError("还没有保存计划")
+        elif action == "load":
+            return {
+                "base": state["base"], "version": current_version,
+                "revisions": state["revisions"],
+                "current": effective(state["base"], state["revisions"]),
+            }
+        elif action == "undo":
+            if state["revisions"]:
+                state["revisions"].pop()
+            elif state["previous"]:
+                state = state["previous"]
+            else:
+                raise ValueError("无可撤销版本")
+        elif action == "preview":
+            if version != current_version:
+                raise ValueError("计划已变更，请重新预览")
+            state.pop("preview", None)
+            preview_id = None
+            if revision.get("valid") is True and revision.get("requires_recheck") is False and revision.get("changes"):
+                preview_id = uuid4().hex
+                state["preview"] = {"id": preview_id, "version": version, "revision": revision}
+            write_state(path, state)
+            return {"preview_id": preview_id, "version": version}
+        elif action == "apply":
+            preview = state.get("preview")
+            if confirm is not True or not preview or preview_id != preview["id"] or preview["version"] != current_version:
+                raise ValueError("缺少明确确认或调课预览已失效，请重新预览")
+            approved = preview["revision"]
+            if json.dumps(revision, sort_keys=True, allow_nan=False) != json.dumps(approved, sort_keys=True):
+                raise ValueError("调课内容与预览不一致")
+            result = check_revision(effective(state["base"], state["revisions"]), approved)
+            if not result["valid"]:
+                return result
+            state["revisions"].append(approved)
         else:
-            raise ValueError("无可撤销版本")
-    elif action == "apply":
-        if not revision or not revision.get("valid") or revision["requires_recheck"]:
-            raise ValueError("尚未通过调课检查")
-        if not revision.get("changes") or revision in state["revisions"]:
-            return {"valid": True, "unchanged": True}
-        result = check_revision(effective(state["base"], state["revisions"]), revision)
-        if not result["valid"]:
-            return result
-        state["revisions"].append(revision)
-    else:
-        raise ValueError("未知计划操作")
-    if scan_violations(state):
-        raise ValueError("拒绝保存敏感字段")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False) as f:
-        json.dump(state, f, ensure_ascii=False, allow_nan=False)
-    os.replace(f.name, path)
-    return {"valid": True, "revision": len(state["revisions"])}
+            raise ValueError("未知计划操作")
+        state.pop("preview", None)
+        state["version"] = uuid4().hex
+        write_state(path, state)
+        return {"valid": True, "revision": len(state["revisions"]), "version": state["version"]}

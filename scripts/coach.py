@@ -18,6 +18,8 @@ from coros_sync import sync
 from archive_snapshot import read_archive, resolve_archive_dir
 from validate_prescription import easy_dose_exceeded, session_from_plan, validate as validate_prescription
 from evaluate_context import build_evaluation
+from coaching_v3 import diagnose, goal_history, update_focus, adjustment
+from coaching_store import persist as persist_coaching_state, read_saved
 
 
 def daily(plan, context, review):
@@ -92,8 +94,8 @@ def daily(plan, context, review):
 def run(action, data):
     if action == "generate":
         spec = dict(data["spec"])
-        if data.get("bundle"):
-            ctx = build_context(data["bundle"], data.get("profile"))
+        ctx = build_context(data["bundle"], data.get("profile")) if data.get("bundle") else None
+        if ctx:
             w = ctx["baselines"]["by_days"]["28"]["training"]
             if "start_week_km" not in spec:
                 if not data.get("complete_28d") or not w["total_distance_km"]:
@@ -102,16 +104,48 @@ def run(action, data):
             threshold = ctx["fitness"].get("threshold_pace_sec_km")
             if threshold:
                 spec.setdefault("threshold_pace_sec_km", threshold)
-        return generate(spec)
+        result = generate(spec)
+        if ctx and result.get("valid") and result.get("plan"):
+            result["diagnosis"] = diagnose(ctx, data.get("records", []), "progression", result["plan"])
+        return result
     if action == "validate":
         return validate(data["plan"])
     if action in ("load", "save", "apply", "undo"):
-        return versions(action, data.get("plan"), data.get("revision"))
-    context = build_context(data["bundle"], data.get("profile"))
+        return versions(
+            action,
+            data.get("plan"),
+            data.get("revision"),
+            preview_id=data.get("preview_id"),
+            confirm=data.get("confirm"),
+        )
+    context = data.get("context") if action in ("diagnose", "goal-history", "focus", "adjustment") else None
+    if not context:
+        context = build_context(data["bundle"], data.get("profile"))
     history = data.get("records", [])
     if data.get("use_archive"):
         history = read_archive(resolve_archive_dir(None), 90, today=context["coverage"]["as_of"])
     history = [r for r in history if not r.get("sources") or context["baselines"]["source"] in r["sources"]]
+    if action == "diagnose":
+        return diagnose(context, history, data.get("question", "readiness"), data.get("plan"))
+    if action in ("goal-history", "focus") and data.get("persist") is True:
+        return persist_coaching_state(action, context, data, history)
+    if action in ("goal-history", "focus"):
+        goals, items = read_saved(context) if data.get("use_saved") is True else ([], [])
+        if action == "goal-history":
+            return goal_history(context, data["spec"], data.get("history", goals), history)
+        return update_focus(context, data.get("items", items), data.get("event"))
+    if action == "adjustment":
+        if "revision" in data:
+            return adjustment(
+                context, data["revision"], data.get("decision", "pending"), data.get("review")
+            )
+        active = versions("load")
+        if not active["revisions"]:
+            raise ValueError("没有已应用的调课记录")
+        review = reconcile(
+            active["current"], context, data.get("observed_dates", []), data.get("assignments")
+        )
+        return adjustment(context, active["revisions"][-1], "confirmed", review)
     if action in ("daily", "insights", "race", "review", "adjust") and history:
         # Enrich existing samples without counting overlapping weekly snapshots twice.
         merged = {}
@@ -164,17 +198,16 @@ def run(action, data):
     if action == "review":
         return review
     if action == "adjust":
-        return {
-            "review": review,
-            "revision": adjust(
-                plan,
-                context,
-                review,
-                data.get("horizon", 14),
-                data.get("unavailable", []),
-                base=active["base"] if active else None,
-            ),
-        }
+        revision = adjust(
+            plan,
+            context,
+            review,
+            data.get("horizon", 14),
+            data.get("unavailable", []),
+            base=active["base"] if active else None,
+        )
+        preview = versions("preview", revision=revision, version=active["version"]) if active else {}
+        return {"review": review, "revision": revision, **preview}
     raise ValueError("未知操作")
 
 
@@ -182,7 +215,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument(
         "action",
-        choices="generate validate save load apply undo daily review adjust insights race sync".split(),
+        choices="generate validate save load apply undo daily review adjust insights race sync diagnose goal-history focus adjustment".split(),
     )
     p.add_argument("--input")
     args = p.parse_args()

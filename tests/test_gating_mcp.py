@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -53,6 +55,26 @@ class TestDispatch(unittest.TestCase):
         self.assertEqual(sorted(gating.TOOL_HANDLERS),
                          ["archive_snapshot", "build_athlete_context",
                           "evaluate_context", "generate_training_plan", "training_workflow", "validate_prescription", "validate_training_plan"])
+
+    def test_v3_queries_are_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            'RUNNING_COACH_HOME': tmp, 'RUNNING_COACH_ARCHIVE': tmp + '/archive',
+            'RUNNING_COACH_PROFILE': tmp + '/profile.json',
+        }):
+            for action, field in [('diagnose', 'progression'), ('goal-history', 'current'),
+                                  ('focus', 'items'), ('adjustment', 'follow_up')]:
+                with self.subTest(action=action):
+                    data = {'bundle': sample_bundle(), 'spec': {'race_type': 'half',
+                            'race_date': '2027-03-21', 'target_time_sec': 6000},
+                            'revision': {'changes': []}}
+                    result = gating.dispatch('training_workflow', {'action': action, 'data': data})
+                    self.assertIn(field, result, result)
+                    json.dumps(result, allow_nan=False)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_workflow_rejects_network_and_unlisted_commands(self):
+        for args in [{'action': 'sync'}, {'action': 'unlisted'}, {'action': 'focus', 'data': []}]:
+            self.assertIn('error', gating.dispatch('training_workflow', args))
 
     def test_unknown_tool_returns_error_not_raise(self):
         result = gating.dispatch("nope", {})

@@ -152,6 +152,10 @@ def slim_activities(bundle: dict[str, Any]) -> list[dict[str, Any]]:
             "work_pace_sec_km": ("work_pace_sec_km",),
             "drift_bpm": ("drift_bpm",),
             "elapsed_sec": ("elapsed_sec",),
+            "duration_basis": ("duration_basis",),
+            "official_net_sec": ("official_net_sec",),
+            "official_race_type": ("official_race_type",),
+            "official_verified": ("official_verified",),
             "session_type": ("session_type","type"),
             "is_quality": ("is_quality",),
             "rpe": ("rpe",),
@@ -236,6 +240,8 @@ def build_record(
     load_ratio = as_float(pick(load_row, "load_ratio", "loadRatio"))
     if load_ratio is not None:
         health["load_ratio"] = load_ratio
+        if load_row.get("method") in ("device", "activity_derived", "acute_chronic"):
+            health["load_method"] = load_row["method"]
     if health:
         record["health"] = health
 
@@ -245,6 +251,8 @@ def build_record(
         percent = as_float(pick(recovery, "recovery_percent", "recoveryPercentage"))
         if percent is not None:
             slim["percent"] = percent
+        if recovery.get("source") in ("garmin_training_readiness", "garmin_body_battery"):
+            slim["source"] = recovery["source"]
         level = pick(recovery, "level", "recoveryLevel")
         if level is not None:
             slim["level"] = level

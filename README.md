@@ -23,6 +23,18 @@ python3 scripts/coach.py insights --input examples/coaching.json
 python3 scripts/coach.py race --input examples/coaching.json
 ```
 
+## V3 · 长期训练复核 / Coaching review
+
+跑者可以问「离目标还差多少」「现在该进阶吗」「上次调课之后有什么变化」。先看可比样本和证据缺口，再看建议、下一次验证；进阶建议不会自动加量。以下合成示例不写个人档案：
+
+```bash
+python3 scripts/coach.py diagnose --input examples/coaching.json
+python3 scripts/coach.py goal-history --input examples/coaching.json
+python3 scripts/coach.py focus --input examples/coaching.json
+```
+
+V3 keeps the V2 context and prescription gates. Queries are read-only by default. Persist only after consent. Local plan changes require confirmation of the exact preview; watch sync requires a separate approval. See [workflow](references/coaching-workflow.md) and [local MCP](references/mcp-server.md).
+
 ## Why This Skill
 
 Most running dashboards show data. This skill turns watch data (COROS or Garmin) into an agent-friendly coaching workflow:

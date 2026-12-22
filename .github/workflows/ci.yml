@@ -45,6 +45,9 @@ jobs:
           python3 scripts/coach.py generate --input examples/coaching.json > /tmp/rc-generated.json
           python3 scripts/coach.py insights --input examples/coaching.json
           python3 scripts/coach.py race --input examples/coaching.json
+          python3 scripts/coach.py diagnose --input examples/coaching-v3.json
+          python3 scripts/coach.py goal-history --input examples/coaching-v3.json
+          python3 scripts/coach.py focus --input examples/coaching-v3.json
           python3 scripts/gating_mcp.py --selfcheck
 
       - name: Validate skill metadata
@@ -68,6 +71,7 @@ jobs:
               "scripts/analyze_laps.py",
               "scripts/build_coros_summary.py",
               "scripts/garmin_to_bundle.py",
+              "scripts/activity_load.py",
               "scripts/evaluate_context.py",
               "scripts/build_athlete_context.py",
               "scripts/validate_prescription.py",
@@ -76,6 +80,10 @@ jobs:
               "scripts/coach.py",
               "scripts/coros_sync.py",
               "scripts/adaptive.py",
+              "scripts/coaching_store.py",
+              "scripts/coaching_v3.py",
+              "scripts/metric_catalog.py",
+              "examples/coaching-v3.json",
               "scripts/training_insights.py",
               "scripts/plan_rules.py",
               "references/coaching-workflow.md",

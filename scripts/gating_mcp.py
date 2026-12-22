@@ -97,11 +97,23 @@ def tool_archive_snapshot(args: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"未知 archive action：{action}（支持 write/show/stats）")
 
 
+# New CLI commands must opt into local MCP dispatch. Calendar writes stay CLI-only.
+WORKFLOW_ACTIONS = frozenset(
+    'generate validate load save daily review adjust apply undo insights race '
+    'diagnose goal-history focus adjustment'.split()
+)
+
+
 def training_workflow(args):
-    # Network writes are deliberately confined to the explicit CLI confirmation flow.
-    if args.get("action")=="sync":
-        raise ValueError("高驰同步请用 coach.py sync 预览并单独确认")
-    return load_sibling("coach").run(args["action"],args.get("data",{}))
+    action = args.get('action')
+    if action == 'sync':
+        raise ValueError('高驰同步请用 coach.py sync 预览并单独确认')
+    if action not in WORKFLOW_ACTIONS:
+        raise ValueError('未知本地操作，可用：' + ', '.join(sorted(WORKFLOW_ACTIONS)))
+    data = args.get('data', {})
+    if not isinstance(data, dict):
+        raise ValueError('data 必须为 JSON 对象')
+    return load_sibling('coach').run(action, data)
 
 
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -179,7 +191,10 @@ def selfcheck() -> int:
     checked=dispatch("validate_training_plan",{"plan":generated.get("plan")})
     results["validate_training_plan"]="ok" if checked.get("valid") else "fail"
     insights=dispatch("training_workflow",{"action":"insights","data":{"bundle":bundle}})
-    results["training_workflow"]="ok" if "weekly_tolerance" in insights else "fail"
+    diagnosis = dispatch('training_workflow', {'action': 'diagnose', 'data': {'bundle': bundle}})
+    results['training_workflow'] = 'ok' if (
+        'weekly_tolerance' in insights and 'progression' in diagnosis and 'evidence' in diagnosis
+    ) else 'fail'
     print(json.dumps({"status": "ok" if all(v == "ok" for v in results.values()) else "fail",
                       "tools": results}, ensure_ascii=False))
     return 0 if all(v == "ok" for v in results.values()) else 1
@@ -240,7 +255,7 @@ def run_server() -> int:
 
     @mcp.tool()
     def training_workflow(action: str, data: dict) -> dict:
-        """daily 晨检、review 对账、adjust 调课预览、insights 趋势、race 比赛试算，参数含 bundle 和 plan 或 spec。save/load/apply/undo 操作本地计划。"""
+        """daily 晨检、review 对账、adjust 调课预览、insights 趋势、race 比赛试算，参数含 bundle 和 plan 或 spec。diagnose 查证据和训练限制因素，goal-history 查目标进度，focus 查关注点，adjustment 复核调课结果。默认只查，只有跑者明确要求才记录历史、更新关注点或 save/apply/undo。apply 必须确认指定预览，sync 不可调用。"""
         return dispatch("training_workflow",{"action":action,"data":data})
 
     mcp.run()

@@ -240,8 +240,27 @@ def recent(rows, anchor, days):
 
 def training_window(rows):
     runs = [r for r in rows if is_run(r)]
-    distances = [as_float(r.get("distance_km")) or 0 for r in runs]
+    measured = [as_float(r.get("distance_km")) for r in runs]
+    distances = [km or 0 for km in measured]
+    pairs = []
+    bases = set()
+    for run, km in zip(runs, distances):
+        minutes = as_float(run.get("duration_min", run.get("durationMin")))
+        if km > 0 and minutes is not None and minutes > 0:
+            basis = run.get("duration_basis")
+            bases.add(basis if basis in ("elapsed", "moving", "timer") else "recorded")
+            pairs.append((km, minutes))
+    # Never divide partial duration by all mileage, or blend moving and elapsed time.
+    pace = None
+    if len(bases) == 1:
+        pace = round(60 * sum(t for _, t in pairs) / sum(km for km, _ in pairs), 2)
     return {
+        "distance_samples": sum(v is not None for v in measured),
+        "weighted_pace_sec_km": pace,
+        "pace_samples": len(pairs),
+        "pace_basis": next(iter(bases)) if len(bases) == 1 else None,
+        "pace_status": ("incompatible" if len(bases) > 1 else "missing" if not pairs
+                        else "partial" if len(pairs) < len(runs) else "observed"),
         "activity_count": len(runs),
         "all_sport_count": len(rows),
         "run_days": len({r["date"] for r in runs}),
@@ -462,6 +481,7 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     hrv_values = values(hrv, "average_hrv", "avgHrv", "hrv")
     # HRV 看 24 小时回弹斜率（metrics.md 门控校准规则）：单点低于基线但次日回弹的不计，
     # 连续两天走低或回弹失败才计。看昨今两点是否都低于基线，而不是只看最新一点。
+    hrv_baseline = None
     if (
         len(hrv_values) >= 3
         and (date.fromisoformat(hrv[-1]["date"]) - date.fromisoformat(hrv[-2]["date"])).days == 1
@@ -476,7 +496,8 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
                 }
             )
     rhr_values = values(rhr, "resting_hr", "restingHeartRate", "rhr")
-    if len(rhr_values) >= 3 and rhr_values[-1] >= median(rhr_values[:-1]) + 5:
+    rhr_baseline = median(rhr_values[:-1]) if len(rhr_values) >= 3 else None
+    if rhr_baseline is not None and rhr_values[-1] >= rhr_baseline + 5:
         risk_flags.append(
             {
                 "code": "resting_hr_elevated",
@@ -655,6 +676,14 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
         "coverage": coverage_data,
         "restart": restart,
         "baselines": {
+            "observations": {
+                key: {
+                    "latest": next(iter(values(rows[-1:], *METRICS[key])), None),
+                    "date": rows[-1]["date"] if rows else None,
+                    "baseline": {"hrv": hrv_baseline, "resting_hr": rhr_baseline}.get(key),
+                }
+                for key, rows in (("sleep", sleep), ("hrv", hrv), ("resting_hr", rhr), ("stress", stress))
+            },
             "by_days": windows,
             "source": source,
             "sleep": {

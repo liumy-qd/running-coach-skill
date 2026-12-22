@@ -219,13 +219,15 @@ class Plans(unittest.TestCase):
                     {"date": "2026-12-29", "label_id": "x", "distance_km": 14, "session_type": "interval"}
                 ]
             )
-            rev = run("adjust", {"bundle": data})["revision"]
+            preview = run("adjust", {"bundle": data})
+            rev = preview["revision"]
             self.assertTrue(rev["valid"], rev)
             self.assertTrue(rev["changes"])
             self.assertTrue(all(c["date"] >= "2026-12-30" for c in rev["changes"]))
-            run("apply", {"revision": rev})
+            run("apply", {"revision": rev, "preview_id": preview["preview_id"], "confirm": True})
             self.assertNotEqual(run("load", {})["current"], p)
-            self.assertTrue(run("apply", {"revision": rev})["unchanged"])
+            with self.assertRaises(ValueError):
+                run("apply", {"revision": rev, "preview_id": preview["preview_id"], "confirm": True})
             run("undo", {})
             self.assertEqual(run("load", {})["current"], p)
 
@@ -386,8 +388,9 @@ class Plans(unittest.TestCase):
                     activities=[{"date": "2026-12-29", "distance_km": 14, "session_type": "interval"}]
                 )
             }
-            rev = run("adjust", data)["revision"]
-            run("apply", {"revision": rev})
+            preview = run("adjust", data)
+            rev = preview["revision"]
+            run("apply", {"revision": rev, "preview_id": preview["preview_id"], "confirm": True})
             self.assertEqual(run("adjust", data)["revision"]["changes"], [])
 
     def test_restart_after_injury(self):
