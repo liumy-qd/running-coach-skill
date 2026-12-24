@@ -16,7 +16,7 @@ python3 scripts/gating_mcp.py --selfcheck
 # {"status": "ok", "tools": {"build_athlete_context": "ok", ...}}
 ```
 
-自检不需要 SDK；四项全 ok 说明调度层、安全校验、档案读写与脱敏拒绝都正常。
+自检不需要 SDK；七项全 ok 说明调度层、安全校验、档案读写与脱敏拒绝都正常。
 
 ## 暴露的 Tools
 
@@ -25,7 +25,23 @@ python3 scripts/gating_mcp.py --selfcheck
 | `build_athlete_context` | `bundle`（手表数据归一后的 JSON）、可选 `profile`（运动员档案对象） | AthleteContext V2（覆盖度、基线、readiness、风险标记） |
 | `evaluate_context` | `summary`（AthleteContext）、可选 `markdown` | readiness 评估、下一步行动、停止规则、降级选项 |
 | `validate_prescription` | `prescription`（TrainingPrescription）、可选 `context` | 校验结果；违反安全上限时带保守 `safe_fallback` |
+| `generate_training_plan` | spec | 校验通过的 plan 或错误 |
+| `validate_training_plan` | plan | 校验结果 |
+| `training_workflow` | action、data，见 coaching-workflow.md | 对账、调课、能力分析、目标试算和本地版本操作，不写高驰 |
 | `archive_snapshot` | `action: write/show/stats` + 对应字段（同 `archive_snapshot.py` CLI）；show/stats 可传 `today`（YYYY-MM-DD，默认当天），用于回放历史窗口 | 档案写入（写入前脱敏扫描，命中即 `archived: false` + 原因）、查询或基线统计 |
+
+### V3 训练复核
+
+通过现有 `training_workflow` 调用，无需增加连接器。`data` 为对象，分析传 `bundle`，不传账号、授权参数或原始 FIT。
+
+| action | data 补充字段与边界 |
+|---|---|
+| `diagnose` | 可传 `plan` 和 `question`；解释证据与进阶条件，不更改计划 |
+| `goal-history` | `spec` 指定项目、日期、目标用时；无可比成绩不判达标 |
+| `focus` | 无 `event` 时查看关注点；有事件时先预览，只有跑者要求记录才传 `persist: true` |
+| `adjustment` | `revision`、`decision` 和可选 `review` 对照调整后执行，不代表确认写入 |
+
+保存目标历史同样须显式 `persist: true`。`adjust` 预览本地已保存的课表，展示逐课变化后经用户确认才能 `apply`，提交原样 `revision`、`preview_id`、`confirm: true`。不要把 `adjustment` 的分析状态当成 `apply` 授权。`sync` 不在本地工具白名单中。
 
 错误处理：所有工具异常都转为结构化 `{"error": ...}` 返回给客户端，server 不中断。
 
@@ -60,7 +76,7 @@ python3 scripts/gating_mcp.py --selfcheck
 
 ## 与 COROS 数据接入的关系
 
-本 server 只做**门控与档案**，不做取数。COROS 数据仍经 COROS MCP 或 `coros-mcp` CLI 获取，佳明经 `garmin_to_bundle.py`。一个常见的组合配置是：连接器里同时挂 COROS MCP（取数）+ 本 server（门控归档），agent 负责在两者之间传递 bundle。
+本 server 做**门控、档案、计划与复盘**，不做取数。COROS 数据仍经 COROS MCP 或 `coros-mcp` CLI 获取，佳明经 `garmin_to_bundle.py`。一个常见的组合配置是：连接器里同时挂 COROS MCP（取数）+ 本 server（门控归档），agent 负责在两者之间传递 bundle。
 
 ## 升级
 

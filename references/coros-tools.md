@@ -69,7 +69,7 @@ coros-mcp call-tool --tool queryDailyHealthData --arguments-json '{"days":7}'
 - 训练负荷
 - 表现评价
 
-设备、装备、天气、路线和逐秒恢复心率曲线用 `queryActivityDetail(labelId, sportType)`，不要用它替代总览。
+设备、装备、天气、路线和逐秒恢复心率曲线用 `queryActivityDetail(labelId, sportType)`，不要用它替代总览。 汇总与圈速交给本地脚本分析。先刷新目录并核对字段；工具不存在不触发重新登录。高驰课表写入见 [训练计划、复盘与同步](coaching-workflow.md)。
 
 ## 圈速、分段和 FIT
 

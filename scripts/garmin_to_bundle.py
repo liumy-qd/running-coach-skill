@@ -18,6 +18,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from activity_load import dedup_activities, derive_load_rows
+
 DEFAULT_TOKEN_DIR = Path.home() / ".garmintokens"
 
 
@@ -145,69 +148,31 @@ def norm_training_load(raw: dict[str, Any], activities: list[dict[str, Any]] | N
         load = raw.get("training_load") if isinstance(raw.get("training_load"), dict) else {}
     day = raw.get("as_of") or str(date.today())
     ratio = as_float(pick(load, "loadRatio", "load_ratio"))
-    if ratio is not None:
-        return [{"date": str(day)[:10], "load_ratio": ratio}]
+    if ratio is not None and ratio >= 0:
+        return [{"date": str(day)[:10], "load_ratio": ratio, "method": "device"}]
     acute = as_float(pick(load, "acuteLoad", "acute", "weeklyLoad"))
     chronic = as_float(pick(load, "chronicLoad", "chronic"))
-    if acute is not None and chronic is not None and chronic > 0:
-        return [{"date": str(day)[:10], "load_ratio": round(acute / chronic, 2)}]
+    if acute is not None and acute >= 0 and chronic is not None and chronic > 0:
+        return [{"date": str(day)[:10], "load_ratio": round(acute / chronic, 2), "method": "acute_chronic"}]
     # 手表没给负荷比（佳明国内 training-status 无 acuteLoad/chronicLoad）→ 活动级负荷推导
-    return derive_load_rows(activities or [], str(day)[:10])
-
-
-# 推导可靠性门槛：28 天窗口里至少要有这么多天的活动负荷（对齐 app 端 service/app/bundle.py 口径）
-DERIVE_MIN_LOAD_DAYS = 3
-
-
-def derive_load_rows(activities: list[dict[str, Any]], as_of: str) -> list[dict[str, Any]]:
-    """无手表负荷比时，用活动级 training_load 推导急慢性负荷比序列。
-
-    口径对齐佳明语义：acute=近 7 天日均负荷（休息日计 0），chronic=近 28 天日均负荷，
-    ratio=acute/chronic，逐日滚动出序列；活动负荷天数不足时不推导（宁缺勿错），
-    缺失场景由 build_athlete_context 按数据缺失分级处理。手表真实值优先，本函数是兜底。"""
-    daily: dict[str, float] = {}
-    for row in activities:
-        value = as_float(row.get("training_load"))
-        day = str(row.get("date") or "")
-        if value is None or not day or day > as_of:
-            continue
-        daily[day] = daily.get(day, 0.0) + value
-    if sum(1 for v in daily.values() if v > 0) < DERIVE_MIN_LOAD_DAYS:
+    if any(k.startswith("get_activities_by_date") and v in ("failed", "unsupported", "partial")
+           for k, v in (raw.get("endpoint_status") or {}).items()) or raw.get("activity_status") in ("failed", "unsupported", "partial"):
         return []
-    try:
-        end = date.fromisoformat(as_of)
-    except ValueError:
-        end = date.today()
-    first = date.fromisoformat(min(daily)[:10])
-    out: list[dict[str, Any]] = []
-
-    def window_mean(center: date, days: int) -> float:
-        return sum(daily.get((center - timedelta(days=back)).isoformat(), 0.0) for back in range(days)) / days
-
-    for offset in range(27, -1, -1):
-        day = end - timedelta(days=offset)
-        # 窗口覆盖门：这一天的 28 天慢性窗口必须被完整观察到才算。观察不足时，没观察到的天
-        # 被当成 0 计入分母，稳态跑者的负荷比会被放大（只抓 7 天 → 4 倍 → 永久红灯），
-        # 宁缺勿错：不算，交给 build_athlete_context 走负荷缺失的替代评估。
-        if first > day - timedelta(days=27):
-            continue
-        chronic = window_mean(day, 28)
-        if chronic <= 0:
-            continue
-        out.append({"date": day.isoformat(), "load_ratio": round(window_mean(day, 7) / chronic, 2), "derived": True})
-    return out
+    return derive_load_rows(activities or [], str(day)[:10])
 
 
 def norm_recovery(raw: dict[str, Any]) -> dict[str, Any]:
     readiness = raw.get("training_readiness") if isinstance(raw.get("training_readiness"), dict) else {}
     score = as_float(pick(readiness, "score", "level", "readiness"))
     battery = raw.get("body_battery") if isinstance(raw.get("body_battery"), dict) else {}
+    source = "garmin_training_readiness"
     if score is None:
         score = as_float(pick(battery, "level", "charged"))
+        source = "garmin_body_battery"
     out: dict[str, Any] = {}
     if score is not None:
         out["recovery_percent"] = score
-        out["source"] = "garmin_training_readiness" if readiness else "garmin_body_battery"
+        out["source"] = source
     return out
 
 
@@ -215,22 +180,35 @@ def norm_activities(raw: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows(raw, "activities", "sport_records", "activity_records"):
         day = date_of(row)
-        ident = pick(row, "activityId", "activity_id", "labelId")
+        ident = pick(row, "activityId", "activity_id", "labelId", "label_id")
         if not day and ident is None:
             continue
         entry: dict[str, Any] = {"label_id": str(ident) if ident is not None else None, "date": day}
+        if row.get("startTimeLocal"):
+            entry["startTimeLocal"]=row["startTimeLocal"]
+        if as_float(row.get("elapsedDuration")) is not None:
+            entry["elapsed_sec"]=as_float(row["elapsedDuration"])
+        for field in ("session_type","work_pace_sec_km","rpe","drift_bpm","session_id","is_quality"):
+            if row.get(field) is not None:
+                entry[field]=row[field]
         kind = row.get("activityType")
         if isinstance(kind, dict):
             entry["sport_type"] = kind.get("typeKey")
         elif isinstance(kind, str):
             entry["sport_type"] = kind
-        distance = as_float(pick(row, "distance", "distanceKm"))
-        if distance is not None:
-            # garminconnect 的 distance 为米；小于 100 的带小数值按已是公里处理
-            entry["distance_km"] = round(distance / 1000.0, 2) if distance >= 100 else round(distance, 2)
-        duration = as_float(pick(row, "duration", "elapsedDuration", "movingDuration"))
-        if duration is not None:
-            entry["duration_min"] = round(duration / 60.0, 1)
+        # Units come from the field, never the size of the number.
+        distance = as_float(pick(row, "distanceKm", "distance_km"))
+        if distance is None:
+            meters = as_float(row.get("distance"))
+            distance = meters / 1000 if meters is not None else None
+        if distance is not None and distance >= 0:
+            entry["distance_km"] = round(distance, 3)
+        for field, basis in (("duration", "timer"), ("elapsedDuration", "elapsed"), ("movingDuration", "moving")):
+            duration = as_float(row.get(field))
+            if duration is not None and duration > 0:
+                entry["duration_min"] = round(duration / 60.0, 1)
+                entry["duration_basis"] = basis
+                break
         hr = as_float(pick(row, "averageHR", "avg_hr", "averageHr"))
         if hr is not None:
             entry["avg_hr"] = hr
@@ -241,7 +219,7 @@ def norm_activities(raw: dict[str, Any]) -> list[dict[str, Any]]:
         if pace is not None:
             entry["avg_pace_sec_km"] = pace
         out.append(entry)
-    return sorted(out, key=lambda item: str(item.get("date")))
+    return sorted(dedup_activities(out), key=lambda item: str(item.get("date")))
 
 
 def norm_fitness(raw: dict[str, Any]) -> dict[str, Any]:
@@ -265,6 +243,14 @@ def build_bundle(raw: dict[str, Any]) -> dict[str, Any]:
         "timezone": raw.get("timezone") or "Asia/Shanghai",
         "sources": [{"name": "garmin", "retrieved_at": raw.get("as_of"), "status": "ok"}],
     }
+    statuses = raw.get("endpoint_status") or {}
+    if statuses:
+        bundle["endpoint_status"] = statuses
+        if any(v in ("failed", "unsupported") for v in statuses.values()):
+            bundle["sources"][0]["status"] = "partial"
+        for key, value in statuses.items():
+            if key.startswith("get_activities_by_date:"):
+                bundle["activity_status"] = value
     sleep = norm_sleep(raw)
     hrv = norm_hrv(raw)
     resting = norm_resting_hr(raw)
@@ -328,16 +314,23 @@ def fetch_raw(days: int, token_dir: Path) -> dict[str, Any]:
     try:
         garth.resume(str(token_dir))
         garmin = Garmin(garth=garth)
-    except Exception as exc:  # noqa: BLE001 - garth 异常类型不定
-        raise SystemExit(f"未登录或 token 失效（{exc}）；先运行 --login 完成佳明登录")
+    except Exception:  # noqa: BLE001 - garth 异常类型不定
+        raise SystemExit("佳明会话不可用，请检查本地登录状态或运行 --login")
+
+    endpoints = {}
 
     def call(name: str, *args: Any) -> Any:
         method: Callable[..., Any] | None = getattr(garmin, name, None)
+        key = name + (":" + str(args[0]) if args else "")
         if method is None:
+            endpoints[key] = "unsupported"
             return None
         try:
-            return method(*args)
-        except Exception:  # noqa: BLE001 - 单端点失败不阻塞整体
+            result = method(*args)
+            endpoints[key] = "empty" if result in (None, [], {}) else "ok"
+            return result
+        except Exception:
+            endpoints[key] = "failed"
             return None
 
     today = date.today()
@@ -354,6 +347,7 @@ def fetch_raw(days: int, token_dir: Path) -> dict[str, Any]:
         "activities": call("get_activities_by_date",
                            (today - timedelta(days=days - 1)).isoformat(), today.isoformat()) or [],
     }
+    raw["endpoint_status"] = endpoints
     return {key: value for key, value in raw.items() if value not in (None, [])}
 
 

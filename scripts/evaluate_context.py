@@ -31,6 +31,14 @@ def choose_readiness(summary: dict[str, Any]) -> dict[str, Any]:
             else "保留出门习惯，但降低强度和总量；避免间歇、阈值和长距离。" if level == "yellow"
             else "可按计划执行；仍需满足训练史、环境和体感约束。"
         )
+        if any(f.get("code") in ("medical_red_flag","gait_altering_pain") for f in flags):
+            level, action, training = "red", "stop", "立即停止训练，寻求专业评估。"
+        elif readiness.get("existing_plan_allowed"):
+            training = "维持已排定的课表和剂量，训练前按实际体感复核。当前数据不足以追加或升级训练。"
+        elif readiness.get("quality_allowed") is False and readiness.get("easy_plan_allowed"):
+            training = "普通轻松跑可按原计划执行。间歇、阈值和长距离先改为轻松跑，或补齐依据后复核。"
+        elif level == "green" and readiness.get("quality_allowed") is False:
+            training = "仅安排轻松活动，暂不执行质量课或长距离。"
         return {"level": level, "action": action, "training_guidance": training, "reasons": [flag.get("detail") for flag in flags if flag.get("detail")], "flags": flags}
     coverage = summary.get("coverage") or {}
     risk = summary.get("risk") or {}
@@ -82,7 +90,7 @@ def choose_readiness(summary: dict[str, Any]) -> dict[str, Any]:
 
 def build_evaluation(summary: dict[str, Any]) -> dict[str, Any]:
     readiness = choose_readiness(summary)
-    baseline = summary.get("baseline") or {}
+    baseline = summary.get("baselines") or summary.get("baseline") or {}
     coverage = summary.get("coverage") or {}
     return {
         "coverage": coverage,
@@ -92,7 +100,7 @@ def build_evaluation(summary: dict[str, Any]) -> dict[str, Any]:
         "next_action": {
             "primary": readiness["training_guidance"],
             "stop_rule": "若疼痛影响步态、心率异常飙升、头晕胸痛、热湿不适或连续两段无法完成目标，立即停止质量课并改为回家恢复。",
-            "downshift_option": "降级为 20-40 分钟轻松跑、快走或完全休息；明天再看睡眠、HRV、静息心率和主观疲劳。",
+            "downshift_option": ("停止训练，寻求专业评估。" if readiness["action"] == "stop" else "完全休息，明日重新评估。") if readiness["level"] == "red" else "降级为 20-40 分钟轻松跑、快走或完全休息；明天再看睡眠、HRV、静息心率和主观疲劳。",
             "feedback_questions": [
                 "实际完成了多少距离或时长？",
                 "平均心率和主观 RPE 是多少？",

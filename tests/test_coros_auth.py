@@ -142,6 +142,18 @@ class TestCheckMode(unittest.TestCase):
             self.assertEqual(code, 1, detail)
             self.assertEqual(payload["status"], "auth_required", detail)
 
+    def test_unknown_tool_fallback(self):
+        with mock.patch.object(auth,"run",side_effect=[FakeResult(1,"","Unknown tool"),FakeResult(0,"ok")]) as probe:
+            self.assertTrue(auth.verify("fake")[0])
+            self.assertIn("queryEvoLab",probe.call_args_list[0][0][0])
+            self.assertIn("queryRecoveryStatus",probe.call_args_list[1][0][0])
+
+    def test_network_failure_does_not_start_auth(self):
+        code,output,opened=run_cli("--mode","auto","--json",run_results=[FakeResult(1,"","timeout")])
+        self.assertEqual(code,1)
+        self.assertEqual(json.loads(output)["status"],"error")
+        opened.assert_not_called()
+
     def test_unknown_error_maps_to_error(self):
         code, payload = self.check("connection reset by peer")
         self.assertEqual(code, 1)

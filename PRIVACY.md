@@ -34,7 +34,11 @@ FIT downloads are opt-in for a key activity analysis. Do not download or retain 
 
 - 真实健康数据仅在本机处理与留存：MCP/CLI 本地缓存、`~/.running-coach/` 下的数据档案与运动员档案；不出境、不上传本仓库。
 - 数据档案写入前经脱敏扫描，凭证、坐标、逐秒原始序列与经期数据一律拒绝入档。
-- 删除即删除：`~/.running-coach/` 下按月归档，删除对应文件即可，无外部副本。
+- 本地档案按月存储。删除本机文件不影响已由用户确认同步到 COROS 的课表。
+
+## Plans and COROS scheduling
+
+The active plan and local revisions are stored in `~/.running-coach/active-plan.json`. The sync preview reads the schedule or plan library. Confirming a write sends only the selected workout or plan to COROS via the local CLI. Local receipts under `~/.running-coach/sync/` prevent blind retries. Local undo does not remove a remote workout. Keep personal details out of course names and descriptions.
 
 ## Health Disclaimer
 

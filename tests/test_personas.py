@@ -132,14 +132,10 @@ class TestPersonaReadiness(unittest.TestCase):
         prescription.pop("evidence")
         result = validate_prescription.validate(prescription, context)
         self.assertFalse(result["valid"])
-        self.assertIn("quality_or_long_session_requires_evidence", result["errors"])
+        self.assertIn("quality_or_long_session_requires_evidence", ";".join(result["errors"]))
 
     # --- P2 减重跑者（走跑混合）----------------------------------------------
-    def test_p2_walk_run_volume_is_counted_together(self):
-        """行为快照：非跑步活动计入总距离/最长「跑」（已知口径问题，见 review 报告）。
-
-        减重人群常见跑走混合；当前上下文不区分 sport_type，走路会抬高跑量与
-        long_run_share 风险。若未来按运动类型过滤，请同步更新本断言。"""
+    def test_p2_walk_run_separate(self):
         context, _ = self.evaluate({
             "as_of": TODAY,
             "sleep": [{"date": "2026-11-10", "duration_hours": 7.2}],
@@ -150,8 +146,8 @@ class TestPersonaReadiness(unittest.TestCase):
             ],
         })
         training = context["baselines"]["training"]
-        self.assertEqual(training["total_distance_km"], 8.0)  # 含走路 5km
-        self.assertEqual(training["longest_run_km"], 5.0)
+        self.assertEqual(training["total_distance_km"], 3.0)
+        self.assertEqual(training["longest_run_km"], 3.0)
         self.assertEqual(context["readiness"]["level"], "green")
 
     # --- P3 破三全马（减量期）------------------------------------------------
@@ -178,12 +174,39 @@ class TestPersonaReadiness(unittest.TestCase):
         self.assertEqual(context["readiness"]["level"], "yellow")
         self.assertIn("long_run_share", flags_of(context))
 
-    # --- P5 伤后重返 ---------------------------------------------------------
-    def test_p5_return_from_break_has_no_gap_signal(self):
-        """行为快照：28 天空窗当前不产生任何风险标记，readiness 仍为 green。
+    def test_p4b_race_day_is_not_long_run_share(self):
+        """目标赛事当天的长距离是比赛本身：不触发 long_run_share（2026-12 线上：半马后
+        一周内 21.2 km 占 62%，被当训练结构失衡一直黄灯）。未登记为目标的同类长跑仍触发，
+        且标记写明哪一次、占多少。"""
+        bundle = {
+            "as_of": TODAY,
+            "sleep": [{"date": TODAY, "duration_hours": 7.5}],
+            "training_load": [{"date": TODAY, "load_ratio": 0.9}],
+            "goal": {"race_date": "2026-11-08", "race_name": "合成半马", "race_type": "half"},
+            "activities": [
+                {"date": "2026-11-08", "distance_km": 21.2, "duration_min": 86, "sport_type": "run"},
+                {"date": "2026-11-10", "distance_km": 8.8, "duration_min": 33, "sport_type": "run"},
+                {"date": TODAY, "distance_km": 4.1, "duration_min": 23, "sport_type": "run"},
+            ],
+        }
+        context, evaluation = self.evaluate(bundle)
+        self.assertNotIn("long_run_share", flags_of(context))
+        self.assertEqual(context["readiness"]["level"], "green")
+        # 档案里的目标链（日期键叫 date）同样算登记过
+        context, _ = self.evaluate(dict(bundle, goal={
+            "race_chain": [{"race": "合成半马", "date": "2026-11-08"}]
+        }))
+        self.assertNotIn("long_run_share", flags_of(context))
+        # 未登记为目标：仍触发，并写明具体日期、距离与占比
+        context, _ = self.evaluate(dict(bundle, goal={}))
+        share = next(f for f in context["risk_flags"] if f["code"] == "long_run_share")
+        self.assertEqual(share["severity"], "medium")
+        self.assertIn("2026-11-08", share["detail"])
+        self.assertIn("21.2 km", share["detail"])
+        self.assertIn("62%", share["detail"])
 
-        教练语义（渐进重返）只能靠模型看活动日期；管线层无「停训空窗」信号，
-        属已知适应性问题，见 review 报告。"""
+    # --- P5 伤后重返 ---------------------------------------------------------
+    def test_p5_return_from_break_needs_confirmation(self):
         activities = [
             {"date": day, "distance_km": 8.0, "duration_min": 45, "sport_type": "run"}
             for day in ("2026-10-08", "2026-10-10", "2026-10-12", "2026-10-14")
@@ -197,7 +220,8 @@ class TestPersonaReadiness(unittest.TestCase):
             "training_load": [{"date": TODAY, "load_ratio": 0.72}],
             "activities": activities,
         })
-        self.assertEqual(context["readiness"]["level"], "green")
+        self.assertEqual(context["readiness"]["level"], "yellow")
+        self.assertTrue(context["restart"]["confirm_gap"])
         self.assertEqual(flags_of(context).get("passive_data_absent"), "low")
 
     # --- P6 佳明国内形态（活动级负荷推导）--------------------------------------
@@ -223,7 +247,7 @@ class TestPersonaReadiness(unittest.TestCase):
             "activities": [{"date": "2026-11-10", "distance_km": 8.0, "duration_min": 50}],
         })
         self.assertEqual(context["readiness"]["level"], "green")
-        self.assertEqual(list(flags_of(context)), ["passive_data_absent"])
+        self.assertEqual(list(flags_of(context)), ["passive_data_absent", "plan_unchanged_with_missing_data"])
 
     # --- P8 空数据新用户 --------------------------------------------------------
     def test_p8_empty_bundle_downgrades_to_yellow(self):
@@ -324,13 +348,13 @@ class TestPersonaRobustness(unittest.TestCase):
         })
         training = context["baselines"]["training"]
         self.assertEqual(training["latest_load_ratio"], 1.2)
-        self.assertEqual(training["total_distance_km"], 77.0)  # 行为快照：负距离未过滤
-        self.assertEqual(training["longest_run_km"], 80.0)
-        self.assertIn("long_run_share", flags_of(context))  # 行为快照：误触发
+        self.assertEqual(training["total_distance_km"], 0)
+        self.assertEqual(training["longest_run_km"], 0)
+        self.assertNotIn("long_run_share", flags_of(context))
 
-    def test_p12_missing_as_of_and_future_activities(self):
-        """as_of 缺失回退到当前时间；未来日期活动当前仍计入窗口（行为快照）。"""
+    def test_future_activities_excluded(self):
         context = build_athlete_context.build_context({
+            "as_of":TODAY,
             "training_load": [{"date": TODAY, "load_ratio": 1.0}],
             "activities": [
                 {"date": "2026-11-10", "distance_km": 5.0, "duration_min": 30},
@@ -338,7 +362,7 @@ class TestPersonaRobustness(unittest.TestCase):
             ],
         })
         self.assertIn(context["readiness"]["level"], {"green", "yellow"})
-        self.assertEqual(context["baselines"]["training"]["total_distance_km"], 35.0)  # 未来 30km 也计入
+        self.assertEqual(context["baselines"]["training"]["total_distance_km"], 5.0)
 
 
 class TestDerivationWindowGate(unittest.TestCase):

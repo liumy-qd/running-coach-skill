@@ -38,12 +38,27 @@ def emit(status: str, message: str, code: int, json_mode: bool, extra: dict[str,
 
 
 def verify(cli: str) -> tuple[bool, str]:
-    # 2026-12 起高驰网关下线了 queryRecoveryStatus 等旧工具，恢复状态改由 queryEvoLab 提供
-    result = run(
-        [cli, "call-tool", "--tool", "queryEvoLab", "--arguments-json", '{"section":"recovery"}'],
-        60,
-    )
-    return result.returncode == 0, (result.stdout + "\n" + result.stderr).strip()
+    # Probe the current catalogue entry. Fall back only on explicit tool mismatch.
+    for name, args in (("queryEvoLab", {"section":"recovery"}), ("queryRecoveryStatus", {})):
+        try:
+            result = run([cli, "call-tool", "--tool", name, "--arguments-json", json.dumps(args)], 60)
+        except (subprocess.TimeoutExpired, OSError):
+            return False, "COROS 连接失败或超时"
+        detail = result.stdout + " " + result.stderr
+        try:
+            response = json.loads(result.stdout)
+        except ValueError:
+            response = None
+        failed = isinstance(response, dict) and (response.get("isError") or response.get("error"))
+        if "unknown tool" in detail.lower():
+            continue
+        if result.returncode == 0 and not failed and result.stdout.strip():
+            return True, ""
+        for marker in AUTH_ERRORS:
+            if marker in detail.lower():
+                return False, marker
+        return False, "COROS 接口不可用或无响应"
+    return False, "COROS 恢复接口不匹配，请刷新工具目录"
 
 
 def environment() -> dict[str, Any]:
@@ -107,8 +122,8 @@ def main() -> int:
     ok, detail = verify(cli)
     if ok:
         return emit("ok", "COROS 已登录，数据接口验证通过。", 0, args.json, {"environment": env})
-    if args.mode == "check":
-        auth_required = any(item in detail.lower() for item in AUTH_ERRORS)
+    auth_required = any(item in detail.lower() for item in AUTH_ERRORS)
+    if args.mode == "check" or (not auth_required and args.mode != "finish-only"):
         return emit("auth_required" if auth_required else "error", "COROS 尚未登录或授权已过期。" if auth_required else f"验证失败：{sanitized(detail)}", 1, args.json, {"environment": env})
     try:
         if args.mode == "finish-only":

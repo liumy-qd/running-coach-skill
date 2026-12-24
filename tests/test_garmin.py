@@ -201,10 +201,10 @@ class TestFieldVariants(unittest.TestCase):
         self.assertEqual(entry["average_hrv"], 45)
         self.assertEqual(entry["baseline"], 51.0)
 
-    def test_sport_records_with_label_id_and_km_heuristic(self):
+    def test_sport_records_with_label_id_and_explicit_km(self):
         raw = {"as_of": self.AS_OF, "sport_records": [
             {"labelId": "g1", "date": "2026-10-12", "activityType": "running",
-             "distance": 5.2, "duration": 1800, "avgPace": 346},
+             "distanceKm": 5.2, "duration": 1800, "avgPace": 346},
             {"labelId": "g2", "date": "2026-10-11", "activityType": "running",
              "distance": 100, "duration": 600},
         ]}
@@ -212,7 +212,7 @@ class TestFieldVariants(unittest.TestCase):
         self.assertEqual(acts[0]["distance_km"], 0.1)  # 恰为 100 仍按米换算
         self.assertEqual(acts[1]["label_id"], "g1")
         self.assertEqual(acts[1]["sport_type"], "running")  # 字符串形式的 activityType
-        self.assertEqual(acts[1]["distance_km"], 5.2)       # <100 视为已是公里
+        self.assertEqual(acts[1]["distance_km"], 5.2)       # distanceKm 明确为公里
         self.assertEqual(acts[1]["duration_min"], 30.0)
         self.assertEqual(acts[1]["avg_pace_sec_km"], 346)
 

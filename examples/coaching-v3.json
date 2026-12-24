@@ -1,0 +1,19 @@
+{
+  "spec": {"race_type": "5k", "race_date": "2027-02-21", "target_time_sec": 1320, "start_week_km": 32},
+  "bundle": {
+    "source_device": "coros",
+    "as_of": "2026-12-30",
+    "activities": [
+      {"label_id": "sample-a", "date": "2026-11-21", "distance_km": 5, "session_type": "time_trial", "elapsed_sec": 1350},
+      {"label_id": "sample-b", "date": "2026-12-12", "distance_km": 5, "session_type": "race", "elapsed_sec": 1310},
+      {"label_id": "sample-c", "date": "2026-12-29", "distance_km": 14, "session_type": "interval"}
+    ],
+    "resting_hr": [
+      {"date": "2026-12-27", "resting_hr": 48},
+      {"date": "2026-12-28", "resting_hr": 52},
+      {"date": "2026-12-30", "resting_hr": 55}
+    ]
+  },
+  "question": "readiness",
+  "event": {"key": "recovery", "action": "open", "review_on": "2026-12-31"}
+}
