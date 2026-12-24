@@ -8,6 +8,12 @@ DISTANCE = {"5k": 5.0, "10k": 10.0, "half": 21.0975, "full": 42.195}
 QUALITY = {"interval", "threshold", "tempo", "race_pace", "race"}
 LONG_LEAD = {"5k": 3, "10k": 3, "half": 3, "full": 4}
 MAX_LONG = {"5k": 12, "10k": 16, "half": 22, "full": 32}
+DIRECTIONS = {"base": "基础有氧", "maintain": "维持跑量", "restart": "恢复跑步"}
+STRATEGIES = ("foundation", "balanced", "endurance", "recovery")
+ROLLING_WEEKS = 4
+LOW_FREQUENCY = 3
+MIN_UNITS = 5  # 0.1 km per unit
+MAX_QUALITY = 3
 MAX_GROWTH = 0.10
 MAX_LONG_SHARE = 0.35
 MAX_QUALITY_SHARE = 0.20
@@ -23,6 +29,26 @@ TITLES = {
     "race": "比赛",
     "rest": "休息",
 }
+
+
+def start_factor(mode, strategy):
+    if mode == "restart":
+        return 0.5
+    return 0.8 if strategy == "recovery" else 1.0
+
+
+def quality_limit(mode, strategy, frequency):
+    if mode == "restart" or strategy == "recovery":
+        return 0
+    if frequency <= LOW_FREQUENCY or strategy in ("foundation", "endurance"):
+        return 1
+    return MAX_QUALITY
+
+
+def minute_limit(value):
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError("工作日和周末时长上限须为正整数分钟")
+    return value
 
 
 def down(value):
