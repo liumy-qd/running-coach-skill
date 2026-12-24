@@ -10,7 +10,7 @@
 python3 scripts/coros_auth_bootstrap.py --mode auto
 ```
 
-脚本先验证现有登录；需要重新授权时，根据 macOS、Windows、Linux、WSL、SSH/容器环境选择自动打开浏览器或手动模式。授权成功后再次验证 `queryRecoveryStatus()`，然后继续原数据请求。
+脚本先验证现有登录；需要重新授权时，根据 macOS、Windows、Linux、WSL、SSH/容器环境选择自动打开浏览器或手动模式。授权成功后再次验证 `queryEvoLab(section="recovery")`，然后继续原数据请求。
 
 ## 诊断模式
 

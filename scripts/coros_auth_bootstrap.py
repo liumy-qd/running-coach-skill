@@ -38,7 +38,11 @@ def emit(status: str, message: str, code: int, json_mode: bool, extra: dict[str,
 
 
 def verify(cli: str) -> tuple[bool, str]:
-    result = run([cli, "call-tool", "--tool", "queryRecoveryStatus", "--arguments-json", "{}"], 60)
+    # 2026-12 起高驰网关下线了 queryRecoveryStatus 等旧工具，恢复状态改由 queryEvoLab 提供
+    result = run(
+        [cli, "call-tool", "--tool", "queryEvoLab", "--arguments-json", '{"section":"recovery"}'],
+        60,
+    )
     return result.returncode == 0, (result.stdout + "\n" + result.stderr).strip()
 
 
