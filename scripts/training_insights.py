@@ -54,7 +54,7 @@ def abilities(context, records=()):
             not is_quality(r)
             and hr(r)
             and pace(r)
-            and r.get("sport_type") not in (102, "trail_running", "trail_run")
+            and r.get("sport_type") not in (102, "102", "trail_running", "trail_run", "trail", "越野跑")
         )
 
     hrs = [hr(r) for group in groups for r in group if aerobic(r)]

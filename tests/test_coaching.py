@@ -422,6 +422,32 @@ class Plans(unittest.TestCase):
         self.assertIsNone(race_outlook(ctx, {"race_type": "full"})["forecast"])
         self.assertEqual(abilities(ctx)["aerobic_pace_sec_km"]["delta"], -24)
 
+    def test_aerobic_pace_excludes_trail_runs(self):
+        """越野跑（数值 102 或字符串 trail_running）不参与有氧配速对比。
+        2026-12 线上：app 把所有跑步的 sport_type 写成 100，35 km 越野赛被当成有氧跑，
+        对比出「有氧配速快 4 分钟」的假进步。"""
+        rows = []
+        for month, minutes in (("11", 30), ("12", 28)):
+            for day in ("18", "22"):
+                rows.append(
+                    {
+                        "date": f"2026-{month}-{day}",
+                        "distance_km": 5,
+                        "duration_min": minutes,
+                        "avg_hr": 142,
+                    }
+                )
+        trail = {
+            "date": "2026-11-20", "distance_km": 35, "duration_min": 420,
+            "avg_hr": 141, "sport_type": 102,
+        }
+        for kind in (102, "102", "trail_running", "trail_run"):
+            ctx = build_context(bundle(activities=rows + [dict(trail, sport_type=kind)]))
+            aerobic = abilities(ctx)["aerobic_pace_sec_km"]
+            self.assertEqual(aerobic["previous"]["n"], 2, kind)
+            self.assertEqual(aerobic["current"]["n"], 2, kind)
+            self.assertEqual(aerobic["delta"], -24, kind)
+
 
 class Calendar(unittest.TestCase):
     def setUp(self):

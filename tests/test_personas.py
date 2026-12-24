@@ -174,6 +174,37 @@ class TestPersonaReadiness(unittest.TestCase):
         self.assertEqual(context["readiness"]["level"], "yellow")
         self.assertIn("long_run_share", flags_of(context))
 
+    def test_p4b_race_day_is_not_long_run_share(self):
+        """目标赛事当天的长距离是比赛本身：不触发 long_run_share（2026-12 线上：半马后
+        一周内 21.2 km 占 62%，被当训练结构失衡一直黄灯）。未登记为目标的同类长跑仍触发，
+        且标记写明哪一次、占多少。"""
+        bundle = {
+            "as_of": TODAY,
+            "sleep": [{"date": TODAY, "duration_hours": 7.5}],
+            "training_load": [{"date": TODAY, "load_ratio": 0.9}],
+            "goal": {"race_date": "2026-11-08", "race_name": "合成半马", "race_type": "half"},
+            "activities": [
+                {"date": "2026-11-08", "distance_km": 21.2, "duration_min": 86, "sport_type": "run"},
+                {"date": "2026-11-10", "distance_km": 8.8, "duration_min": 33, "sport_type": "run"},
+                {"date": TODAY, "distance_km": 4.1, "duration_min": 23, "sport_type": "run"},
+            ],
+        }
+        context, evaluation = self.evaluate(bundle)
+        self.assertNotIn("long_run_share", flags_of(context))
+        self.assertEqual(context["readiness"]["level"], "green")
+        # 档案里的目标链（日期键叫 date）同样算登记过
+        context, _ = self.evaluate(dict(bundle, goal={
+            "race_chain": [{"race": "合成半马", "date": "2026-11-08"}]
+        }))
+        self.assertNotIn("long_run_share", flags_of(context))
+        # 未登记为目标：仍触发，并写明具体日期、距离与占比
+        context, _ = self.evaluate(dict(bundle, goal={}))
+        share = next(f for f in context["risk_flags"] if f["code"] == "long_run_share")
+        self.assertEqual(share["severity"], "medium")
+        self.assertIn("2026-11-08", share["detail"])
+        self.assertIn("21.2 km", share["detail"])
+        self.assertIn("62%", share["detail"])
+
     # --- P5 伤后重返 ---------------------------------------------------------
     def test_p5_return_from_break_needs_confirmation(self):
         activities = [

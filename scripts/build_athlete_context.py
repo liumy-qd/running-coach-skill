@@ -161,6 +161,7 @@ RUN_TYPES = {
     "indoor_running",
     "track_run",
     "road_running",
+    "virtual_run",
 }
 QUALITY = {"threshold", "tempo", "race_pace", "race", "interval", "workout", "间歇", "比赛", "阈值"}
 METRICS = {
@@ -183,6 +184,32 @@ def is_quality(row):
         or row.get("session_type", row.get("type")) in QUALITY
         or row.get("intensity") in {"hard", "high", "threshold", "interval", "race"}
     )
+
+
+def race_days(bundle, profile, tz):
+    """目标赛事日集合。比赛场次不是训练结构失衡：比赛周的总跑量天然被一场比赛主导，
+    所以「最长跑占比」标记在赛事当天不成立（2026-12 线上：半马后黄灯一直挂到窗口滑出）。"""
+    entries = []
+    for holder in (bundle, profile):
+        if not isinstance(holder, dict):
+            continue
+        for key in ("goal", "goals"):
+            value = holder.get(key)
+            if isinstance(value, dict):
+                entries.append(value)
+                if isinstance(value.get("race_chain"), list):
+                    entries.extend(value["race_chain"])
+            elif isinstance(value, list):
+                entries.extend(value)
+    days = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("race_date") or item.get("date")
+        day = local_day(raw, tz) if raw else None
+        if day:
+            days.add(day.isoformat())
+    return days
 
 
 def local_day(value, tz):
@@ -342,6 +369,7 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
     }
     history = records(bundle, "activities", "sport_records", "activity_records")
     activities = clean_rows(history, anchor, tz, source)
+    races = race_days(bundle, profile, tz)
     health = clean_rows(
         records(bundle, "daily_health", "health", "daily_metrics"), anchor, tz, source, True
     )
@@ -602,9 +630,20 @@ def build_context(bundle: dict[str, Any], profile: dict[str, Any] | None = None)
             {"code": "persistent_pain", "severity": "medium", "detail": "同一部位持续疼痛，先核实情况。"}
         )
     if fresh["activities"] and total_distance and longest >= 12 and longest / total_distance > 0.35:
-        risk_flags.append(
-            {"code": "long_run_share", "severity": "medium", "detail": "最长跑占活动窗口总跑量比例偏高。"}
-        )
+        week_runs = recent([r for r in activities if is_run(r)], anchor, 7)
+        longest_row = max(week_runs, key=lambda r: as_float(r.get("distance_km")) or 0, default=None)
+        longest_date = longest_row["date"] if longest_row else None
+        if longest_date not in races:
+            risk_flags.append(
+                {
+                    "code": "long_run_share",
+                    "severity": "medium",
+                    "detail": (
+                        f"最长跑 {longest:g} km（{longest_date}）占近 7 天总跑量 "
+                        f"{total_distance:g} km 的 {longest / total_distance:.0%}。"
+                    ),
+                }
+            )
     if load_ratio is None and weekly["quality_count"] > 3:
         risk_flags.append(
             {"code": "quality_density", "severity": "medium", "detail": "近 7 天质量课超出计划上限。"}
